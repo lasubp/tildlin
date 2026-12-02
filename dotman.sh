@@ -2,7 +2,9 @@
 
 ####
 # Script for managing dotfiles
-# It copy files from HOME directory to the $HOME/dotfiles
+# It can copy files from HOME directory to the $HOME/dotfiles
+# And automatically create symlincs on their places
+# Restore those symlinks bask to files
 
 set -e
 
@@ -89,6 +91,8 @@ relative_path(){
     fi
 }
 
+# Move files or folders to dotfiles directory
+# automatially place symlink on their places
 adopt(){
     local arg
     local full_path
@@ -109,7 +113,7 @@ adopt(){
     # Print remaining arguments
     for arg in "$@" ; do
 
-        # Validate arg. Skip all unseptable files
+        # Validate arg. Skip all unaceptable files
         # check if file is exist without folowing symlinks (dangling symlincs are accepted)
         if ! full_path=$(realpath -s "$arg"); then
             echo "Error: Can not resolve path: $arg"
@@ -187,7 +191,111 @@ adopt(){
     done
 
     echo "Files adopted: $success_counter"
-    echo "Files cant be adopted: $error"
+    echo "Files can't be adopted: $error"
+
+    if [[ "$error" -gt 0 ]] ; then
+        return 1
+    fi
+}
+
+
+# Restore symlinks created with "adopt" pointing to the dotfiles directory
+# Work only on such symlinks
+# should be used on symlink, not the file in dotfiles directory
+restore(){
+    local arg
+    local full_path
+    local relative_path
+    local link_path
+    local expected_target
+    local error
+    local success_counter
+
+        # Check if argument spesified
+    if [[ $# -lt 1 ]] ; then
+        echo "Error: No files spesified"
+        return 1
+    fi
+
+    error=0
+    success_counter=0
+
+    for arg in "$@"; do
+
+        # Skip unaccptable input files
+        # Check if file is valid
+        if ! full_path=$(realpath -s "$arg"); then
+            echo "Error: Can not resolve path: $arg"
+            (( error += 1 ))
+            continue
+        # check if file exist, dangling symlinks are accptable
+        elif [[ ! -e "$full_path" && ! -L "$full_path" ]] ; then
+            echo "Error: $arg Does not exist"
+            (( error += 1 ))
+            continue
+        # reject files outside users HOME directory
+        elif [[ "$full_path" != "$HOME"/* ]] ; then
+            echo "Error: $arg path is outside HOME"
+            (( error += 1 ))
+            continue
+        fi
+
+        relative_path=${full_path#"$HOME/"}
+        expected_target="$dots_dir"/"$relative_path"
+
+        # Link validation
+        # check if its a symlink and create variable link_path
+        if ! link_path=$(readlink "$full_path"); then
+            echo "Error: $arg is not a symlink"
+            (( error += 1 ))
+            continue
+        # check if link leads to its dotfiles object
+        elif [[ "$link_path" != "$expected_target" ]]; then
+            echo "Error: $arg not leads to its expected object inside dotfiles"
+            (( error += 1 ))
+            continue
+        elif [[ ! -e "$link_path" && ! -L "$link_path" ]]; then
+            echo "Error: Sorce file for $arg does not exist"
+            (( error += 1 ))
+            continue
+        fi
+
+        ### verbose validation of the files
+        # echo "Link: $arg"
+        # echo "Link target: $link_path"
+        # echo "Expected target: $expected_target"
+        # echo "Destination: $full_path"
+
+        # replace symlink with actual file
+        # delete symlink
+        if rm -- "$full_path"; then
+            # move ofriginal file on place of the symlink
+            if mv -- "$link_path" "$full_path"; then
+                echo "Success, $arg was restored"
+                (( success_counter += 1 ))
+            else
+                echo "Error: Could not restore: $arg"
+                # Attempt to restore link
+                if ! ln -s -- "$link_path" "$full_path"; then
+                    echo "Critical error: couldn't restore symlink for $arg"
+                    echo "Current file location: $link_path"
+                    echo "Link location: $full_path"
+                    (( error += 1 ))
+                    continue
+                fi
+                (( error += 1 ))
+                continue
+            fi
+        else
+            echo "Error: Unable to remove symlink: $arg"
+            (( error += 1 ))
+            continue
+        fi
+
+    done
+
+    echo "Files restored: $success_counter"
+    echo "Files can't be restored: $error"
 
     if [[ "$error" -gt 0 ]] ; then
         return 1
@@ -200,8 +308,8 @@ case "$1" in
         adopt "$@" || exit $?
         ;;
     restore)
-        echo "Error: Unsupported command"
-        exit 1
+        shift
+        restore "$@" || exit $?
         ;;
     inspect)
         shift
