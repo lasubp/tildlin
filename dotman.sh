@@ -1,10 +1,14 @@
 #!/bin/bash
 
 ####
-# Script for managing dotfiles
-# It can copy files from HOME directory to the $HOME/dotfiles
-# And automatically create symlincs on their places
-# Restore those symlinks bask to files
+# Script for managing dotfiles.
+# Manages all dotfiles indide separate didectory which mirrors layout of users HOME
+# It can:
+# copy files from HOME directory to the $HOME/dotfiles
+# and automatically create symlincs on their places
+# Restore those symlinks back to files
+# Place symlinks of the files to their corecponding locations
+# Safely remove only its own links
 
 set -e
 
@@ -158,8 +162,9 @@ adopt(){
         fi
         (( success_counter += 1 ))
 
-        echo "Source path: $full_path"
-        echo "Destination path: $dest_path"
+        ### Verbose valdation of the file
+        # echo "Source path: $full_path"
+        # echo "Destination path: $dest_path"
 
         # Create destination directory
         if mkdir -p "$(dirname "$dest_path")" ; then
@@ -302,10 +307,96 @@ restore(){
     fi
 }
 
+### TODO: apply function
+# Deloy symlinks of the files to their coresponding locations
+# Linking workflow will look like:
+# Link single file: dotman apply .config/kitty/kitty.conf
+# Link folder: dotman apply .config/nvim
+# Link allfiles inside folder will follow general shell regular expression rule,
+# just like with "adopt": dotman apply .config/sway/*
+#
+# If file already exist, must be way to safely handle this
+# notify and skip or parameter (like '-f | --force') ro automatically create backup of the original
+# and place symlink on its place
+apply(){
+    local arg
+    local error
+    local success_counter
+    local dots_path
+    local in_home
+
+    error=0
+    success_counter=0
+
+    # Check if argument spesified
+    if [[ $# -lt 1 ]] ; then
+        echo "Error: No files spesified"
+        return 1
+    fi
+
+    for arg in "$@"; do
+        dots_path="$dots_dir/$arg"
+        in_home="$HOME/$arg"
+
+        ### Verbose file validation
+        echo "Dotfiles location: $dots_path"
+        echo "In HOME location: $in_home"
+
+        # Skip unacceptable input files
+        # check if file exist, dangling symlinks are acceptable
+        if [[ ! -e "$dots_path" && ! -L "$dots_path" ]]; then
+            echo "Error: $arg dotfile not exist"
+            (( error += 1 ))
+            continue
+        # check if it exists at coresponding location in HOME
+        elif [[ -e "$in_home" || -L "$in_home" ]]; then
+            echo "Error: $arg already exists at destination location"
+            echo "To resolve it, remove or rename it"
+            (( error += 1 ))
+            continue
+        fi
+
+
+        if mkdir -p -- "$(dirname "$in_home")"; then
+            if ln -s -- "$dots_path" "$in_home"; then
+                (( success_counter += 1 ))
+            else
+                echo "Error: Can't apply $arg"
+                (( error += 1 ))
+                continue
+            fi
+        else
+            echo "Error: Can't create directory for $arg"
+            (( error += 1 ))
+            continue
+        fi
+
+
+    done
+
+    echo "Files applied: $success_counter"
+    echo "Files can't be applied: $error"
+
+    if [[ "$error" -gt 0 ]] ; then
+        return 1
+    fi
+}
+
+### TODO: rm fumction
+# Safe way to auromatically cemove symlinks pointing to dotfiles directory
+# sould be able to remove symlink only if its pointing to the dotfiles target
+# no matter if it danggling even
+# If provided directory, will find there symlinks for dotfiles and remove only them
+# So, like 'restore' functio, but without restoring and checking if target exist
+
 case "$1" in
     adopt)
         shift
         adopt "$@" || exit $?
+        ;;
+    apply)
+        shift
+        apply "$@" || exit $?
         ;;
     restore)
         shift
