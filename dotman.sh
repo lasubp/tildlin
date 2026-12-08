@@ -19,6 +19,7 @@ if [[ $# -lt 1 ]] ; then
 fi
 
 dots_dir="$HOME"/dotfiles
+dots_backup_dir="$HOME"/dotfiles_backup
 
 inspect(){
     # Check if argument spesified
@@ -324,9 +325,21 @@ apply(){
     local success_counter
     local dots_path
     local in_home
+    local opt
+    local time_stamp
+    local current_backup_dir
+    local backup_count
+    local oldest_backup
+    local backup_limit
+    local perform_backup
+    local -a file_args=()
+    local line
 
     error=0
     success_counter=0
+    time_stamp=$(date +%Y-%m-%d-%H%M%S)
+    backup_limit=10
+    perform_backup=false
 
     # Check if argument spesified
     if [[ $# -lt 1 ]] ; then
@@ -334,34 +347,140 @@ apply(){
         return 1
     fi
 
-    for arg in "$@"; do
+    # Parse option for backup
+    for opt in "$@"; do
+        case "$opt" in
+            -b|--backup )
+                perform_backup=true
+                current_backup_dir="$dots_backup_dir"/"$time_stamp"
+                # number of existing backups
+                if mkdir -p -- "$dots_backup_dir"; then
+                    backup_count=$(find "$dots_backup_dir" -maxdepth 1 -type d -regex "*./[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}" | wc -l)
+                else
+                    echo "Error: Can't create directory for backups: $dots_backup_dir"
+                    echo "Automatic backups are impossible"
+                    perform_backup=false
+                    (( error += 1 ))
+                    continue
+                fi
+                ;;
+            * ) file_args+=("$opt") ;;
+        esac
+    done
+
+    # main function loop
+    for arg in "${file_args[@]}"; do
         dots_path="$dots_dir/$arg"
         in_home="$HOME/$arg"
 
         ### Verbose file validation
-        echo "Dotfiles location: $dots_path"
-        echo "In HOME location: $in_home"
+        # echo "Dotfiles location: $dots_path"
+        # echo "In HOME location: $in_home"
 
         # Skip unacceptable input files
-        # check if file exist, dangling symlinks are acceptable
+        # check if file exist inside DOTFIES, dangling symlinks are acceptable
         if [[ ! -e "$dots_path" && ! -L "$dots_path" ]]; then
             echo "Error: $arg dotfile not exist"
             (( error += 1 ))
             continue
-        # check if it exists at coresponding location in HOME
-        elif [[ -e "$in_home" || -L "$in_home" ]]; then
-            echo "Error: $arg already exists at destination location"
-            echo "To resolve it, remove or rename it"
+        # check if there already link in HOME pointing to coresponding dotfiles location
+        elif [[ -L "$in_home" && "$(readlink "$in_home")" == "$dots_path" ]]; then
+            echo "Alredy applied: $arg"
             (( error += 1 ))
             continue
+        # check if it exists at coresponding location in HOME
+        elif [[ -e "$in_home" || -L "$in_home" ]]; then
+            # Perform backup if set
+            if [[ "$perform_backup" == true ]]; then
+
+                # Delete oldest backup dir if total count of backups is higher then $backup_limit
+                while [[ "$backup_count" -ge "$backup_limit" ]]; do
+                    # Get oldest
+                    IFS= read -r -d $'\0' line < <(find "$dots_backup_dir" -maxdepth 1 -type d -regex "*./[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}" -printf '%T@ %p\0' 2>/dev/null | sort -z -n)
+                    oldest_backup="${line#* }"
+                    # prevent invalid deletion atempt
+                    if [[ -z "$oldest_backup" ]]; then
+                        echo "Error: Can't identify oldest backup"
+                        (( error += 1 ))
+                        continue
+                    fi
+                    # Deleting waht get before
+                    if ! rm -rf "$oldest_backup"; then
+                        echo "Error: Can't delete oldest backup: $oldest_backup"
+                        echo "Backup count is higher than limit"
+                        echo "Resolve this problem to create new backup"
+                        (( error += 1 ))
+                        # applies to the parrent loop, will not proseed with currnt working file
+                        continue
+                    else
+                        echo "Deleted odest backup which was ower the limit: $oldest_backup"
+                        ((backup_count--))
+                    fi
+                done
+
+                # Create backup dir if not exist
+                if ! [[ -d "$current_backup_dir" ]]; then
+                    if mkdir -p "$current_backup_dir"; then
+                        echo "Created backup dir: $current_backup_dir"
+                    else
+                        echo "Error: Can't create directory for backups"
+                        (( error += 1 ))
+                        continue
+                    fi
+                fi
+
+                # Move file to backup location
+                if [[ -e "$current_backup_dir" ]]; then
+                    if mkdir -p "$(dirname "$current_backup_dir"/"$arg")"; then
+                        if mv -- "$in_home" "$current_backup_dir"/"$arg"; then
+                            echo "$arg backedup"
+                        else
+                            echo "Error: Cant'preform bachup for: $arg"
+                            (( error += 1 ))
+                            continue
+                        fi
+                    else
+                        echo "Error: Can't create parent dirctory for: $arg"
+                        (( error += 1 ))
+                        continue
+                    fi
+                fi
+
+            # Default behavior if no option set, throw an error
+            else
+                echo "Error: $arg already exists at destination location"
+                (( error += 1 ))
+                continue
+            fi
         fi
 
-
+        # Create symlink for dotfile in users HOME
         if mkdir -p -- "$(dirname "$in_home")"; then
             if ln -s -- "$dots_path" "$in_home"; then
                 (( success_counter += 1 ))
             else
                 echo "Error: Can't apply $arg"
+                # If arg was backed up, attempt to restore
+                if [[ -e "$current_backup_dir"/"$arg" || -L "$current_backup_dir"/"$arg" ]]; then
+                    if ! mv -- "$current_backup_dir/$arg" "$in_home"; then
+                        echo "Critical error: Can't restore from backup: $arg"
+                        echo "Current location: $current_backup_dir/$arg"
+                        (( error += 1 ))
+                        continue
+                    else
+                        echo "Restored from backup $arg"
+                        # Delete current backup directory if it empty
+                        if [[ -z "$(find "$current_backup_dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+                            if rm -rf -- "$current_backup_dir"; then
+                                echo "Current backup directory is empty, it will be deleted"
+                            else
+                                echo "Error: Current backup directory is empty but can't be deleted automatiacally: $current_backup_dir"
+                                (( error += 1 ))
+                                continue
+                            fi
+                        fi
+                    fi
+                fi
                 (( error += 1 ))
                 continue
             fi
@@ -374,6 +493,7 @@ apply(){
 
     done
 
+    # Summary
     echo "Files applied: $success_counter"
     echo "Files can't be applied: $error"
 
