@@ -308,7 +308,7 @@ restore(){
     fi
 }
 
-### TODO: apply function
+### 'apply' function
 # Deloy symlinks of the files to their coresponding locations
 # Linking workflow will look like:
 # Link single file: dotman apply .config/kitty/kitty.conf
@@ -469,6 +469,7 @@ apply(){
                         continue
                     else
                         echo "Restored from backup $arg"
+                        (( success_counter += 1 ))
                         # Delete current backup directory if it empty
                         if [[ -z "$(find "$current_backup_dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
                             if rm -rf -- "$current_backup_dir"; then
@@ -503,11 +504,122 @@ apply(){
 }
 
 ### TODO: rm fumction
-# Safe way to auromatically cemove symlinks pointing to dotfiles directory
+# Safe way to auromatically remove symlinks pointing to dotfiles directory
 # sould be able to remove symlink only if its pointing to the dotfiles target
 # no matter if it danggling even
 # If provided directory, will find there symlinks for dotfiles and remove only them
-# So, like 'restore' functio, but without restoring and checking if target exist
+# So, like 'restore' function, but without restoring and checking if target exist
+dotrm(){
+    local arg
+    local error
+    local success_counter
+    local full_path
+    local relative_path
+    local expected_target
+    local link_path
+    local -a link_list
+    local link
+
+    # Check if argument spesified
+    if [[ $# -lt 1 ]] ; then
+        echo "Error: No files spesified"
+        return 1
+    fi
+
+    error=0
+    success_counter=0
+
+    # Main loop for argument
+    for arg in "$@"; do
+
+        # Skip unaccptable input files
+        # Check if file is valid
+        if ! full_path=$(realpath -s "$arg"); then
+            echo "Error: Can not resolve path: $arg"
+            (( error += 1 ))
+            continue
+        # check if file exist, dangling symlinks are accptable
+        elif [[ ! -e "$full_path" && ! -L "$full_path" ]] ; then
+            echo "Error: $arg Does not exist"
+            (( error += 1 ))
+            continue
+        # reject files outside users HOME directory
+        elif [[ "$full_path" != "$HOME"/* ]] ; then
+            echo "Error: $arg path is outside HOME"
+            (( error += 1 ))
+            continue
+        fi
+
+        # Create variable conainintg a list of the links pointing to dotfiles directory
+        # If $arg is a single file/link, $link_list will be array with only that one argument
+        if [[ -L "$full_path" ]]; then
+            link_list=("$full_path")
+
+            # # verbose validation
+            # echo "Found link: $link_list"
+        # If $arg is a directory, $link_list will contain an array with all links
+        elif [[ -d "$full_path" ]]; then
+            # Place output of find inside $link_list variable as array
+            mapfile -d '' -t link_list < <(find "$full_path" -type l -lname "$dots_dir/*" -print0 )
+            # # Verbose validation
+            # echo "full path $full_path"
+            # echo "dots dir: $dots_dir"
+            # for i in "${link_list[@]}"; do
+            #     echo "Found of links: $i"
+            # done
+            # Check if there any link stored
+            if (( "${#link_list[@]}" == 0 )); then
+                echo "Error: $arg dont contain links to dotfiles"
+                (( error += 1 ))
+                continue
+            fi
+        else
+            echo "Error: $arg is not acceptable argument"
+            echo "Only symlink or directory accepted"
+            (( error += 1 ))
+            continue
+        fi
+
+
+        # Actually doing something with link
+        for link in "${link_list[@]}"; do
+            relative_path=${link#"$HOME/"}
+            expected_target="$dots_dir"/"$relative_path"
+            link_path=$(readlink "$link")
+
+            # # Verbose validation
+            # echo "Link: $link"
+            # echo "Link path: $link_path"
+            # echo "Ecpected target: $expected_target"
+
+            # check if link leads to its dotfiles object
+            if [[ "$link_path" != "$expected_target" ]]; then
+                echo "Error: $relative_path not leads to its expected object inside dotfiles"
+                (( error += 1 ))
+                continue
+            fi
+
+            # Delete link
+            if command rm -- "$link"; then
+                echo "$link removed succesfully"
+                (( success_counter += 1 ))
+            else
+                echo "Error: Unable to remove: $link"
+                (( error += 1 ))
+                continue
+            fi
+        done
+
+    done
+
+    # Summary
+    echo "Links removed: $success_counter"
+    echo "Links can't be removed: $error"
+
+    if [[ "$error" -gt 0 ]] ; then
+        return 1
+    fi
+}
 
 case "$1" in
     adopt)
@@ -529,6 +641,10 @@ case "$1" in
     relative_path)
         shift
         relative_path "$@" || exit $?
+        ;;
+    rm|remove)
+        shift
+        dotrm "$@" || exit $?
         ;;
     *)
         echo "Error: Not supported parameter"
