@@ -18,8 +18,40 @@ if [[ $# -lt 1 ]] ; then
     exit 1
 fi
 
-dots_dir="$HOME"/dotfiles
+dots_dir="$HOME"/dotfiles-test
 dots_backup_dir="$HOME"/dotfiles_backup
+
+#####
+# Helper functions
+##### =========================
+
+is_git_repo(){
+    local configured
+
+    if [[ -d "$dots_dir/.git" ]]; then
+        # Check if provided URL is in remote
+        while IFS= read -r remote; do
+            while IFS= read -r configured; do
+                if [[ "$configured" == "$url" ]]; then
+                    printf '%s\n' "$remote"
+                    return 0
+                fi
+            done < <(
+                {
+                    git -C "$dots_dir" remote get-url --all "$remote"
+                    git -C "$dots_dir" remote get-url --push --all "$remote"
+                } | sort -u
+            )
+        done < <(git remote)
+        # printf 'URL not found in configured remotes\n'
+        return 1
+    fi
+}
+
+##### =========================
+# End of helper functions
+#####
+
 
 inspect(){
     # Check if argument spesified
@@ -503,7 +535,7 @@ apply(){
     fi
 }
 
-### TODO: rm fumction
+### rm fumction
 # Safe way to auromatically remove symlinks pointing to dotfiles directory
 # sould be able to remove symlink only if its pointing to the dotfiles target
 # no matter if it danggling even
@@ -557,6 +589,7 @@ dotrm(){
 
             # # verbose validation
             # echo "Found link: $link_list"
+
         # If $arg is a directory, $link_list will contain an array with all links
         elif [[ -d "$full_path" ]]; then
             # Place output of find inside $link_list variable as array
@@ -621,6 +654,103 @@ dotrm(){
     fi
 }
 
+### 'clone' function
+# It gets git repo url and clones it to "$dots_dir"
+# Usewfull for user to not create this directory manually
+# If 'git' not installd or '$dots_dir' not empty, in eithe rway it will refuse to work
+dotclone(){
+    local url
+
+    url="$1"
+
+    # Check if url provided
+    if [[ -z "$url" ]]; then
+        echo "Error: Repository not provided"
+        echo "Usage: $0 clone <git-repo-url>"
+        return 1
+    # Check if there exactly one parameter
+    elif [[ "$#" -ne 1 ]]; then
+        echo "Error: Only one paremeter accepted"
+        echo "Usage: $0 clone <git-repo-url>"
+        return 1
+    # Check if Git installed
+    elif ! command -v git >/dev/null; then
+        echo "Error: Git not installed. Please, install it first"
+        return 1
+    elif [[ -d "$dots_dir" ]]; then
+        # Check if its a git repo
+        if is_git_repo; then
+            if ! [[ -z "$remote" ]]; then
+                echo "Error: '$url' is already clonned"
+                echo "You may want to use '$0 pull' to update it"
+                return 1
+            else
+                echo "Error: $dots_dir' is a git reposetory but it don't have remote with provided url"
+                return 1
+            fi
+
+        # Ceck if "$dots_dir" is exist and its empty
+        elif [[ -z "$(find "$dots_dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+            echo "Erro: $dots_dir is not empty"
+            return 1
+        fi
+    fi
+
+    # Perform clone
+    if command git clone "$url" "$dots_dir"; then
+        echo "Success: Clonned to $dots_dir"
+        echo "You can now apply clonned files by one or by directory"
+        echo "To do it use '$0 apply' folowed by file name or directory and path relatime to their location inside $HOME"
+        return 0
+    else
+        echo "Error: Unable to clone reposetory"
+        return 1
+    fi
+}
+
+# pull changes from remote
+# Weary basic and limited functionality, but it allways works with $dots_dir only
+#If user more, hey allways can go and do whatever they want by hand
+dotpull(){
+
+    # Dont accept any arguments
+    if [[ "$#" -ne 0 ]]; then
+        echo "Error: Too many arguments"
+        return 1
+    # Check if Git installed
+    elif ! command -v git >/dev/null; then
+        echo "Error: Git not installed. Please, install it first"
+        return 1
+    # Check if $dest_dir exist
+    elif ! [[ -d "$dots_dir" ]]; then
+        echo "Error: Destination directory do not exist"
+        echo "Use '$0 clone <URL>' to clone git reposetory"
+        return 1
+    fi
+
+    if [[ -d "$dots_dir/.git" ]]; then
+        # Fetch then pull
+        if command git -C "$dots_dir" fetch --all; then
+            if command git -C "$dots_dir" pull "$dots_dir"; then
+                echo "Success: Reposetory clonned."
+                echo "You can apply files now."
+                echo "Use '$0 apply <path/to/file>"
+                return 0
+            else
+                echo "Error: Unable to pull from remote."
+                return 1
+            fi
+        else
+            echo "Error: Unable to fetch changes from remote."
+            return 1
+        fi
+    else
+        echo "Error: Not a Git reposetory: $dots_dir"
+    fi
+
+
+}
+
 case "$1" in
     adopt)
         shift
@@ -645,6 +775,14 @@ case "$1" in
     rm|remove)
         shift
         dotrm "$@" || exit $?
+        ;;
+    clone)
+        shift
+        dotclone "$@" || exit $?
+        ;;
+    pull)
+        shift
+        dotpull "$@" || exit $?
         ;;
     *)
         echo "Error: Not supported parameter"
