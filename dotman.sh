@@ -21,14 +21,26 @@ fi
 dots_dir="$HOME"/dotfiles-test
 dots_backup_dir="$HOME"/dotfiles_backup
 
+# Make sure $dots_dir is configured
+if [[ -z "$dots_dir" ]]; then
+    echo "Error: Dotfiles directory is not configured"
+    exit 1
+fi
+
 #####
 # Helper functions
 ##### =========================
 
+# Pass errors to stderr, better way to show error messages
+error() {
+    echo "Error: $*" >&2
+}
+
+# Check if $dots_dir is a repo and get its url's remote name
 is_git_repo(){
     local configured
 
-    if [[ -d "$dots_dir/.git" ]]; then
+    if command git -C "$dots_dir" rev-parse --is-inside-work-tree; then
         # Check if provided URL is in remote
         while IFS= read -r remote; do
             while IFS= read -r configured; do
@@ -44,6 +56,8 @@ is_git_repo(){
             )
         done < <(git remote)
         # printf 'URL not found in configured remotes\n'
+        return 1
+    else
         return 1
     fi
 }
@@ -152,7 +166,11 @@ adopt(){
 
         # Validate arg. Skip all unaceptable files
         # check if file is exist without folowing symlinks (dangling symlincs are accepted)
-        if ! full_path=$(realpath -s "$arg"); then
+        if ! full_path=$(realpath -s "$arg") || {
+        echo "Error: Unable to read symlink: $link"
+        (( error += 1 ))
+        continue
+        }; then
             echo "Error: Can not resolve path: $arg"
             (( error += 1 ))
             continue
@@ -233,6 +251,8 @@ adopt(){
 
     if [[ "$error" -gt 0 ]] ; then
         return 1
+    else
+        return 0
     fi
 }
 
@@ -262,7 +282,11 @@ restore(){
 
         # Skip unaccptable input files
         # Check if file is valid
-        if ! full_path=$(realpath -s "$arg"); then
+        if ! full_path=$(realpath -s "$arg") || {
+        echo "Error: Unable to read symlink: $link"
+        (( error += 1 ))
+        continue
+        }; then
             echo "Error: Can not resolve path: $arg"
             (( error += 1 ))
             continue
@@ -337,6 +361,8 @@ restore(){
 
     if [[ "$error" -gt 0 ]] ; then
         return 1
+    else
+        return 0
     fi
 }
 
@@ -385,6 +411,13 @@ apply(){
             -b|--backup )
                 perform_backup=true
                 current_backup_dir="$dots_backup_dir"/"$time_stamp"
+
+                # Make sure $dots_backup_dir is configured
+                if [[ -z "$dots_backup_dir" ]]; then
+                    echo "Error: Directory for dotfile backups is not configured"
+                    exit 1
+                fi
+
                 # number of existing backups
                 if mkdir -p -- "$dots_backup_dir"; then
                     backup_count=$(find "$dots_backup_dir" -maxdepth 1 -type d -regex "*./[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}" | wc -l)
@@ -532,6 +565,8 @@ apply(){
 
     if [[ "$error" -gt 0 ]] ; then
         return 1
+    else
+        return 0
     fi
 }
 
@@ -551,6 +586,7 @@ dotrm(){
     local link_path
     local -a link_list
     local link
+    local find_output
 
     # Check if argument spesified
     if [[ $# -lt 1 ]] ; then
@@ -592,8 +628,34 @@ dotrm(){
 
         # If $arg is a directory, $link_list will contain an array with all links
         elif [[ -d "$full_path" ]]; then
+            # Crate temp file for find output to handle errors
+            if ! find_output=$(mktemp); then
+                echo "Error: Unable to create temporary file"
+                (( error += 1 ))
+                continue
+            fi
+
             # Place output of find inside $link_list variable as array
-            mapfile -d '' -t link_list < <(find "$full_path" -type l -lname "$dots_dir/*" -print0 )
+            if find "$full_path" -type l -lname "$dots_dir/*" -print0 > "$find_output"; then
+                if ! command mapfile -d '' -t link_list < "$find_output"; then
+                    echo "Error: Unable to write an array of found symlinks"
+                    (( error += 1 ))
+                    continue
+                fi
+            else
+                echo "Error: Unable to search directory: $full_path"
+                rm -f -- "$find_output"
+                (( error += 1 ))
+                continue
+            fi
+
+            # Delete previously created temp file
+            if ! command rm -f -- "$find_output"; then
+                echo "Error: Unable to delete tmporary file"
+                (( error += 1 ))
+                continue
+            fi
+
             # # Verbose validation
             # echo "full path $full_path"
             # echo "dots dir: $dots_dir"
@@ -651,6 +713,8 @@ dotrm(){
 
     if [[ "$error" -gt 0 ]] ; then
         return 1
+    else
+        return 0
     fi
 }
 
@@ -677,6 +741,12 @@ dotclone(){
     elif ! command -v git >/dev/null; then
         echo "Error: Git not installed. Please, install it first"
         return 1
+    # Check id $dots_dir exist bit it is not directory
+    elif [[ -e "$dots_dir" && ! -d "$dots_dir" ]]; then
+        echo "Error: '$dots_dir' already exist, but it's not a directory"
+        return 1
+    elif [[ ! -e "$dots_dir" || -L "$dots_dir" ]]; then
+        echo "Error: '$dots_dir' is a danglind symlink. Please remove or fix it"
     elif [[ -d "$dots_dir" ]]; then
         # Check if its a git repo
         if is_git_repo; then
@@ -690,14 +760,14 @@ dotclone(){
             fi
 
         # Ceck if "$dots_dir" is exist and its empty
-        elif [[ -z "$(find "$dots_dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+        elif [[ -n "$(find "$dots_dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
             echo "Erro: $dots_dir is not empty"
             return 1
         fi
     fi
 
     # Perform clone
-    if command git clone "$url" "$dots_dir"; then
+    if command git clone -- "$url" "$dots_dir"; then
         echo "Success: Clonned to $dots_dir"
         echo "You can now apply clonned files by one or by directory"
         echo "To do it use '$0 apply' folowed by file name or directory and path relatime to their location inside $HOME"
@@ -731,8 +801,8 @@ dotpull(){
     if [[ -d "$dots_dir/.git" ]]; then
         # Fetch then pull
         if command git -C "$dots_dir" fetch --all; then
-            if command git -C "$dots_dir" pull "$dots_dir"; then
-                echo "Success: Reposetory clonned."
+            if command git -C "$dots_dir" pull  --ff-only; then
+                echo "Success: Repository updated."
                 echo "You can apply files now."
                 echo "Use '$0 apply <path/to/file>"
                 return 0
@@ -746,6 +816,7 @@ dotpull(){
         fi
     else
         echo "Error: Not a Git reposetory: $dots_dir"
+        return 1
     fi
 
 
