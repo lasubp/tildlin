@@ -2,12 +2,12 @@
 
 ####
 # Script for managing dotfiles.
-# Manages all dotfiles indide separate didectory which mirrors layout of users HOME
+# Manages all dotfiles indide separate directory which mirrors layout of users HOME
 # It can:
 # copy files from HOME directory to the $HOME/dotfiles
-# and automatically create symlincs on their places
+# and automatically create symlinks on their places
 # Restore those symlinks back to files
-# Place symlinks of the files to their corecponding locations
+# Place symlinks of the files to their corresponding locations
 # Safely remove only its own links
 
 set -e
@@ -18,8 +18,8 @@ if [[ $# -lt 1 ]] ; then
     exit 1
 fi
 
-dots_dir="$HOME"/dotfiles-test
-dots_backup_dir="$HOME"/dotfiles_backup
+readonly dots_dir="$HOME/.local/share/dotfiles"
+readonly dots_backup_dir="$HOME/.local/share/dotfiles_backup"
 
 #####
 # Helper functions
@@ -30,7 +30,7 @@ error() {
     echo "Error: $*" >&2
 }
 
-# Check if $dots_dir is a repo and get its url's remote name
+# Check if $dots_dir is a repo and get its URL's remote name
 is_git_repo(){
     local configured
 
@@ -61,7 +61,7 @@ is_git_repo(){
 #####
 
 # Move files or folders to dotfiles directory
-# automatially place symlink on their places
+# automatically place symlink on their places
 adopt(){
     local arg
     local full_path
@@ -70,9 +70,9 @@ adopt(){
     local dest_path
     local success_counter
 
-    # Check if argument spesified
+    # Check if argument specified
     if [[ $# -lt 1 ]] ; then
-        error "no files spesified"
+        error "No files specified"
         return 1
     fi
 
@@ -82,41 +82,41 @@ adopt(){
     # Print remaining arguments
     for arg in "$@" ; do
 
-        # Validate arg. Skip all unaceptable files
-        # check if file is exist without folowing symlinks (dangling symlincs are accepted)
+        # Validate arg. Skip all unacceptable files
+        # check if file is exist without following symlinks (dangling symlinks are accepted)
         if ! full_path=$(realpath -s "$arg") || {
-        error "Unable to read symlink: $link"
+        error "Unable to read symlink: '$link'"
         (( error_counter += 1 ))
         continue
         }; then
-            error "Can not resolve path: $arg"
+            error "Unable to resolve path: '$arg'"
             (( error_counter += 1 ))
             continue
-        # check if file exist, dangling symlinks are accptable
+        # check if file exist, dangling symlinks are acceptable
         elif [[ ! -e "$full_path" && ! -L "$full_path" ]] ; then
-            error "$arg Does not exist"
+            error "'$arg' Does not exist"
             (( error_counter += 1 ))
             continue
         # detect if its a users HOME directory
         elif [[ "$full_path" == "$HOME" ]] ; then
-            error "Can not adopt HOME direcroty"
+            error "HOME directory is not acceptable"
             (( error_counter += 1 ))
             continue
         # reject files outside users HOME directory
         elif [[ "$full_path" != "$HOME"/* ]] ; then
-            error "$arg path is outside HOME"
+            error "'$arg' path is outside HOME"
             (( error_counter += 1 ))
             continue
         # reject dotfiles directory and it contains
         elif [[ "$full_path" == "$dots_dir" || "$full_path" == "$dots_dir"/* ]] ; then
-            error "Can not adopt dotfiles directory"
+            error "'$dots_dir' directory is not acceptable"
             (( error_counter += 1 ))
             continue
         fi
 
         # detect symlink
         if [[ -L "$full_path" ]] ; then
-            echo "Warn: $arg is a symlink"
+            echo "Warn: '$arg' is a symlink"
         fi
 
         # variables for relative and destination paths of the file
@@ -125,13 +125,13 @@ adopt(){
 
         # Check if file already exist in dotfies directory
         if [[ -e "$dest_path" || -L "$dest_path" ]] ; then
-            error "$dest_path already exist"
+            error "'$dest_path' already exist"
             (( error_counter += 1 ))
             continue
         fi
         (( success_counter += 1 ))
 
-        ### Verbose valdation of the file
+        ### Verbose validation of the file
         # echo "Source path: $full_path"
         # echo "Destination path: $dest_path"
 
@@ -139,24 +139,24 @@ adopt(){
         if mkdir -p "$(dirname "$dest_path")" ; then
             if mv -- "$full_path" "$dest_path" ; then
                 if ln -s -- "$dest_path" "$full_path" ; then
-                    echo "Success, $arg adopted"
+                    echo "Success, '$arg' adopted"
                 else
-                    error "Can't create symlink"
+                    error "Unable to create symlink"
                     if ! mv -- "$dest_path" "$full_path" ; then
-                        echo "Critical error: couldn't restore $arg"
-                        echo "Orifinal location: $full_path"
-                        echo "Curent location: $dest_path"
+                        echo "Critical error: unable restore '$arg'"
+                        echo "Original location: $full_path"
+                        echo "Current location: $dest_path"
                     fi
                     (( error_counter +=1 ))
                     continue
                 fi
             else
-                error "Can't move $arg to dotfiles directory"
+                error "Unable to move '$arg' to dotfiles directory"
                 (( error_counter += 1 ))
                 continue
             fi
         else
-            error "can\`t create destination directory for $arg"
+            error "Unable to create destination directory for '$arg'"
             (( error_counter += 1 ))
             continue
         fi
@@ -187,9 +187,9 @@ restore(){
     local error_counter
     local success_counter
 
-        # Check if argument spesified
+        # Check if argument specified
     if [[ $# -lt 1 ]] ; then
-        error "No files spesified"
+        error "No files specified"
         return 1
     fi
 
@@ -198,24 +198,24 @@ restore(){
 
     for arg in "$@"; do
 
-        # Skip unaccptable input files
+        # Skip unaccountable input files
         # Check if file is valid
         if ! full_path=$(realpath -s "$arg") || {
         error "Unable to read symlink: $link"
         (( error_counter += 1 ))
         continue
         }; then
-            error "Can not resolve path: $arg"
+            error "Unable to resolve path: $arg"
             (( error_counter += 1 ))
             continue
-        # check if file exist, dangling symlinks are accptable
+        # check if file exist, dangling symlinks are acceptable
         elif [[ ! -e "$full_path" && ! -L "$full_path" ]] ; then
-            error "$arg Does not exist"
+            error "'$arg' does not exist"
             (( error_counter += 1 ))
             continue
         # reject files outside users HOME directory
         elif [[ "$full_path" != "$HOME"/* ]] ; then
-            error "$arg path is outside HOME"
+            error "'$arg' path is outside HOME"
             (( error_counter += 1 ))
             continue
         fi
@@ -226,16 +226,16 @@ restore(){
         # Link validation
         # check if its a symlink and create variable link_path
         if ! link_path=$(readlink "$full_path"); then
-            error "$arg is not a symlink"
+            error "'$arg' is not a symlink"
             (( error_counter += 1 ))
             continue
         # check if link leads to its dotfiles object
         elif [[ "$link_path" != "$expected_target" ]]; then
-            error "$arg not leads to its expected object inside dotfiles"
+            error "'$arg' not leads to its expected object inside dotfiles"
             (( error_counter += 1 ))
             continue
         elif [[ ! -e "$link_path" && ! -L "$link_path" ]]; then
-            error "Sorce file for $arg does not exist"
+            error "Source file for '$arg' does not exist"
             (( error_counter += 1 ))
             continue
         fi
@@ -249,15 +249,15 @@ restore(){
         # replace symlink with actual file
         # delete symlink
         if rm -- "$full_path"; then
-            # move ofriginal file on place of the symlink
+            # move original file on place of the symlink
             if mv -- "$link_path" "$full_path"; then
-                echo "Success, $arg was restored"
+                echo "Success, '$arg' was restored"
                 (( success_counter += 1 ))
             else
-                error "Could not restore: $arg"
+                error "Unable to restore '$arg'"
                 # Attempt to restore link
                 if ! ln -s -- "$link_path" "$full_path"; then
-                    echo "Critical error: couldn't restore symlink for $arg"
+                    echo "Critical error: unable to restore symlink for '$arg'"
                     echo "Current file location: $link_path"
                     echo "Link location: $full_path"
                     (( error_counter += 1 ))
@@ -285,7 +285,7 @@ restore(){
 }
 
 ### 'apply' function
-# Deloy symlinks of the files to their coresponding locations
+# Deploy symlinks of the files to their corresponding locations
 # Linking workflow will look like:
 # Link single file: dotman apply .config/kitty/kitty.conf
 # Link folder: dotman apply .config/nvim
@@ -317,9 +317,9 @@ apply(){
     backup_limit=10
     perform_backup=false
 
-    # Check if argument spesified
+    # Check if argument specified
     if [[ $# -lt 1 ]] ; then
-        error "No files spesified"
+        error "No files specified"
         return 1
     fi
 
@@ -340,7 +340,7 @@ apply(){
                 if mkdir -p -- "$dots_backup_dir"; then
                     backup_count=$(find "$dots_backup_dir" -maxdepth 1 -type d -regex "*./[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}" | wc -l)
                 else
-                    error "Can't create directory for backups: $dots_backup_dir"
+                    error "Unable to create directory for backups: $dots_backup_dir"
                     echo "Automatic backups are impossible"
                     perform_backup=false
                     (( error_counter += 1 ))
@@ -363,15 +363,15 @@ apply(){
         # Skip unacceptable input files
         # check if file exist inside DOTFIES, dangling symlinks are acceptable
         if [[ ! -e "$dots_path" && ! -L "$dots_path" ]]; then
-            error "$arg dotfile not exist"
+            error "'$arg' not managed by '$0'"
             (( error_counter += 1 ))
             continue
-        # check if there already link in HOME pointing to coresponding dotfiles location
+        # check if there already link in HOME pointing to corresponding dotfiles location
         elif [[ -L "$in_home" && "$(readlink "$in_home")" == "$dots_path" ]]; then
-            echo "Alredy applied: $arg"
+            echo "$arg is already applied"
             (( error_counter += 1 ))
             continue
-        # check if it exists at coresponding location in HOME
+        # check if it exists at corresponding location in HOME
         elif [[ -e "$in_home" || -L "$in_home" ]]; then
             # Perform backup if set
             if [[ "$perform_backup" == true ]]; then
@@ -381,22 +381,22 @@ apply(){
                     # Get oldest
                     IFS= read -r -d $'\0' line < <(find "$dots_backup_dir" -maxdepth 1 -type d -regex "*./[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}" -printf '%T@ %p\0' 2>/dev/null | sort -z -n)
                     oldest_backup="${line#* }"
-                    # prevent invalid deletion atempt
+                    # prevent invalid deletion attempt
                     if [[ -z "$oldest_backup" ]]; then
-                        error "Can't identify oldest backup"
+                        error "Unable to identify oldest backup"
                         (( error_counter += 1 ))
                         continue
                     fi
-                    # Deleting waht get before
+                    # Deleting what get before
                     if ! rm -rf "$oldest_backup"; then
-                        error "Can't delete oldest backup: $oldest_backup"
+                        error "Unable to delete oldest backup: $oldest_backup"
                         echo "Backup count is higher than limit"
                         echo "Resolve this problem to create new backup"
                         (( error_counter += 1 ))
-                        # applies to the parrent loop, will not proseed with currnt working file
+                        # applies to the parent loop, will not proceed with current working file
                         continue
                     else
-                        echo "Deleted odest backup which was ower the limit: $oldest_backup"
+                        echo "Deleted oldest backup which was over the limit: $oldest_backup"
                         ((backup_count--))
                     fi
                 done
@@ -404,9 +404,9 @@ apply(){
                 # Create backup dir if not exist
                 if ! [[ -d "$current_backup_dir" ]]; then
                     if mkdir -p "$current_backup_dir"; then
-                        echo "Created backup dir: $current_backup_dir"
+                        echo "Created backup directory: $current_backup_dir"
                     else
-                        error "Can't create directory for backups"
+                        error "Unable to create directory for backups"
                         (( error_counter += 1 ))
                         continue
                     fi
@@ -416,14 +416,14 @@ apply(){
                 if [[ -e "$current_backup_dir" ]]; then
                     if mkdir -p "$(dirname "$current_backup_dir"/"$arg")"; then
                         if mv -- "$in_home" "$current_backup_dir"/"$arg"; then
-                            echo "$arg backedup"
+                            echo "'$arg' backup created"
                         else
-                            error "Cant'preform bachup for: $arg"
+                            error "Unable to preform backup for: $arg"
                             (( error_counter += 1 ))
                             continue
                         fi
                     else
-                        error "Can't create parent dirctory for: $arg"
+                        error "Unable to create parent directory for: $arg"
                         (( error_counter += 1 ))
                         continue
                     fi
@@ -431,7 +431,7 @@ apply(){
 
             # Default behavior if no option set, throw an error_counter
             else
-                error "$arg already exists at destination location"
+                error "'$arg' already exists at destination location"
                 (( error_counter += 1 ))
                 continue
             fi
@@ -442,23 +442,23 @@ apply(){
             if ln -s -- "$dots_path" "$in_home"; then
                 (( success_counter += 1 ))
             else
-                error "Can't apply $arg"
+                error "Unable to apply '$arg'"
                 # If arg was backed up, attempt to restore
                 if [[ -e "$current_backup_dir"/"$arg" || -L "$current_backup_dir"/"$arg" ]]; then
                     if ! mv -- "$current_backup_dir/$arg" "$in_home"; then
-                        echo "Critical error: Can't restore from backup: $arg"
+                        echo "Critical error: Unable to restore from backup: $arg"
                         echo "Current location: $current_backup_dir/$arg"
                         (( error_counter += 1 ))
                         continue
                     else
-                        echo "Restored from backup $arg"
+                        echo "Restored from backup '$arg'"
                         (( success_counter += 1 ))
                         # Delete current backup directory if it empty
                         if [[ -z "$(find "$current_backup_dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
                             if rm -rf -- "$current_backup_dir"; then
                                 echo "Current backup directory is empty, it will be deleted"
                             else
-                                error "Current backup directory is empty but can't be deleted automatiacally: $current_backup_dir"
+                                error "Current backup directory is empty, but unable to be deleted automatically: $current_backup_dir"
                                 (( error_counter += 1 ))
                                 continue
                             fi
@@ -469,7 +469,7 @@ apply(){
                 continue
             fi
         else
-            error "Can't create directory for $arg"
+            error "Unable to create directory for '$arg'"
             (( error_counter += 1 ))
             continue
         fi
@@ -488,10 +488,10 @@ apply(){
     fi
 }
 
-### rm fumction
-# Safe way to auromatically remove symlinks pointing to dotfiles directory
-# sould be able to remove symlink only if its pointing to the dotfiles target
-# no matter if it danggling even
+### rm function
+# Safe way to automatically remove symlinks pointing to dotfiles directory
+# should be able to remove symlink only if its pointing to the dotfiles target
+# no matter if it dangling even
 # If provided directory, will find there symlinks for dotfiles and remove only them
 # So, like 'restore' function, but without restoring and checking if target exist
 dotrm(){
@@ -506,9 +506,9 @@ dotrm(){
     local link
     local find_output
 
-    # Check if argument spesified
+    # Check if argument specified
     if [[ $# -lt 1 ]] ; then
-        error "No files spesified"
+        error "No files specified"
         return 1
     fi
 
@@ -518,25 +518,25 @@ dotrm(){
     # Main loop for argument
     for arg in "$@"; do
 
-        # Skip unaccptable input files
+        # Skip unaccountable input files
         # Check if file is valid
         if ! full_path=$(realpath -s "$arg"); then
-            error "Can not resolve path: $arg"
+            error "Unable to resolve path: $arg"
             (( error_counter += 1 ))
             continue
-        # check if file exist, dangling symlinks are accptable
+        # check if file exist, dangling symlinks are acceptable
         elif [[ ! -e "$full_path" && ! -L "$full_path" ]] ; then
-            error "$arg Does not exist"
+            error "'$arg' Does not exist"
             (( error_counter += 1 ))
             continue
         # reject files outside users HOME directory
         elif [[ "$full_path" != "$HOME"/* ]] ; then
-            error "$arg path is outside HOME"
+            error "'$arg' path is outside HOME"
             (( error_counter += 1 ))
             continue
         fi
 
-        # Create variable conainintg a list of the links pointing to dotfiles directory
+        # Create variable contain a list of the links pointing to dotfiles directory
         # If $arg is a single file/link, $link_list will be array with only that one argument
         if [[ -L "$full_path" ]]; then
             link_list=("$full_path")
@@ -569,7 +569,7 @@ dotrm(){
 
             # Delete previously created temp file
             if ! command rm -f -- "$find_output"; then
-                error "Unable to delete tmporary file"
+                error "Unable to delete temporary file"
                 (( error_counter += 1 ))
                 continue
             fi
@@ -582,12 +582,12 @@ dotrm(){
             # done
             # Check if there any link stored
             if (( "${#link_list[@]}" == 0 )); then
-                error "$arg dont contain links to dotfiles"
+                error "'$arg' doesn't contain links to dotfiles"
                 (( error_counter += 1 ))
                 continue
             fi
         else
-            error "$arg is not acceptable argument"
+            error "'$arg' is not acceptable argument"
             echo "Only symlink or directory accepted"
             (( error_counter += 1 ))
             continue
@@ -603,18 +603,18 @@ dotrm(){
             # # Verbose validation
             # echo "Link: $link"
             # echo "Link path: $link_path"
-            # echo "Ecpected target: $expected_target"
+            # echo "Expected target: $expected_target"
 
             # check if link leads to its dotfiles object
             if [[ "$link_path" != "$expected_target" ]]; then
-                error "$relative_path not leads to its expected object inside dotfiles"
+                error "'$relative_path' not leads to its expected object inside dotfiles"
                 (( error_counter += 1 ))
                 continue
             fi
 
             # Delete link
             if command rm -- "$link"; then
-                echo "$link removed succesfully"
+                echo "'$link' removed successfully"
                 (( success_counter += 1 ))
             else
                 error "Unable to remove: $link"
@@ -638,8 +638,8 @@ dotrm(){
 
 ### 'clone' function
 # It gets git repo url and clones it to "$dots_dir"
-# Usewfull for user to not create this directory manually
-# If 'git' not installd or '$dots_dir' not empty, in eithe rway it will refuse to work
+# Useful for user to not create this directory manually
+# If 'git' not installed or '$dots_dir' not empty, in either way it will refuse to work
 dotclone(){
     local url
 
@@ -652,7 +652,7 @@ dotclone(){
         return 1
     # Check if there exactly one parameter
     elif [[ "$#" -ne 1 ]]; then
-        error "Only one paremeter accepted"
+        error "Exactly one parameter accepted"
         echo "Usage: $0 clone <git-repo-url>"
         return 1
     # Check if Git installed
@@ -664,44 +664,45 @@ dotclone(){
         error "'$dots_dir' already exist, but it's not a directory"
         return 1
     elif [[ ! -e "$dots_dir" || -L "$dots_dir" ]]; then
-        error "'$dots_dir' is a danglind symlink. Please remove or fix it"
+        error "'$dots_dir' is a dangling symlink. Please remove or fix it"
+        return 1
     elif [[ -d "$dots_dir" ]]; then
         # Check if its a git repo
         if is_git_repo; then
-            if ! [[ -z "$remote" ]]; then
-                error "'$url' is already clonned"
+            if [[ -n "$remote" ]]; then
+                error "'$url' is already cloned"
                 echo "You may want to use '$0 pull' to update it"
                 return 1
             else
-                error "$dots_dir' is a git reposetory but it don't have remote with provided url"
+                error "$dots_dir' is a git repository but it doesn't have remote with provided url"
                 return 1
             fi
 
-        # Ceck if "$dots_dir" is exist and its empty
+        # Check if "$dots_dir" is exist and its empty
         elif [[ -n "$(find "$dots_dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
-            echo "Erro: $dots_dir is not empty"
+            error "$dots_dir is not empty"
             return 1
         fi
     fi
 
     # Perform clone
     if command git clone -- "$url" "$dots_dir"; then
-        echo "Success: Clonned to $dots_dir"
-        echo "You can now apply clonned files by one or by directory"
-        echo "To do it use '$0 apply' folowed by file name or directory and path relatime to their location inside $HOME"
+        echo "Success: Cloned to $dots_dir"
+        echo "You can now apply cloned files by one or by directory"
+        echo "To do it use '$0 apply' followed by file name or directory and path relative to their location inside $HOME"
         return 0
     else
-        error "Unable to clone reposetory"
+        error "Unable to clone repository"
         return 1
     fi
 }
 
 # pull changes from remote
-# Weary basic and limited functionality, but it allways works with $dots_dir only
-#If user more, hey allways can go and do whatever they want by hand
+# Weary basic and limited functionality, but it always works with $dots_dir only
+#If user more, hey always can go and do whatever they want by hand
 dotpull(){
 
-    # Dont accept any arguments
+    # Don't accept any arguments
     if [[ "$#" -ne 0 ]]; then
         error "Too many arguments"
         return 1
@@ -712,7 +713,7 @@ dotpull(){
     # Check if $dest_dir exist
     elif ! [[ -d "$dots_dir" ]]; then
         error "Destination directory do not exist"
-        echo "Use '$0 clone <URL>' to clone git reposetory"
+        echo "Use '$0 clone <URL>' to clone git repository"
         return 1
     fi
 
@@ -733,7 +734,7 @@ dotpull(){
             return 1
         fi
     else
-        error "Not a Git reposetory: $dots_dir"
+        error "Not a Git repository: $dots_dir"
         return 1
     fi
 
@@ -746,6 +747,7 @@ if [[ -z "$dots_dir" ]]; then
     exit 1
 fi
 
+# Main script execution and function calling
 case "$1" in
     adopt)
         shift
