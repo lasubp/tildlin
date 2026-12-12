@@ -60,82 +60,6 @@ is_git_repo(){
 # End of helper functions
 #####
 
-
-inspect(){
-    # Check if argument spesified
-    if [[ $# -lt 1 ]] ; then
-        error "no files spesified"
-        return 1
-    fi
-
-    local error_counter=0
-
-    # Check whether path is symlink, file, dir or not exist
-    for inspect_path in "$@" ; do
-        if [[ -L "$inspect_path" ]]; then
-            if ! [[ -e "$inspect_path" ]]; then
-                echo "$inspect_path: It is a dangling symbolic link"
-            else
-                echo "$inspect_path: it is a symbolic link"
-            fi
-        elif [[ -f "$inspect_path" ]]; then
-            echo "$inspect_path: It is a file"
-        elif [[ -d "$inspect_path" ]]; then
-            echo "$inspect_path: It is a directory"
-        else
-            echo "$inspect_path: Path do not exist"
-            (( error_counter += 1 ))
-            continue
-        fi
-
-        echo "Original: $inspect_path"
-        echo "Absolute: $(realpath "$inspect_path")"
-    done
-
-    return "$error_counter"
-}
-
-# get relative path of the provided file
-relative_path(){
-    local object
-    local full_path
-    local in_home
-    local error_counter
-
-    # Check if argument spesified
-    if [[ $# -lt 1 ]] ; then
-        error "no files spesified"
-        return 1
-    fi
-
-    error_counter=0
-    for object in "$@" ; do
-        if ! full_path=$(realpath "$object"); then
-            error "cannot resolve path: $object"
-            (( error_counter += 1 ))
-            continue
-        elif ! [[ -e "$full_path" ]] ; then
-            error "$object does not exist"
-            (( error_counter += 1 ))
-            continue
-        elif [[ "$full_path" == "$HOME" ]] ; then
-            echo "."
-        elif [[ "$full_path" == "$HOME"/* ]] ; then
-            in_home=${full_path#"$HOME/"}
-            echo "$in_home"
-        elif [[ "$full_path" != "$HOME"/* ]] ; then
-            error "$object path is outside HOME"
-            (( error_counter += 1 ))
-            continue
-        fi
-
-    done
-
-    if [[ error_counter -gt 0 ]] ; then
-        return 1
-    fi
-}
-
 # Move files or folders to dotfiles directory
 # automatially place symlink on their places
 adopt(){
@@ -834,14 +758,6 @@ case "$1" in
     restore)
         shift
         restore "$@" || exit $?
-        ;;
-    inspect)
-        shift
-        inspect "$@" || exit $?
-        ;;
-    relative_path)
-        shift
-        relative_path "$@" || exit $?
         ;;
     rm|remove)
         shift
