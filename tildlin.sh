@@ -30,11 +30,20 @@ error() {
     echo "Error: $*" >&2
 }
 
-# Check if $dots_dir is a repo and get its URL's remote name
+# check If its a git repo
 is_git_repo(){
+    if command git -C "$dots_dir" rev-parse --is-inside-work-tree; then
+        return 0
+    else
+        return 1
+    fi
+}
+
+# Check if get URL is in git remote and name of that remote name
+is_url_in_remote(){
     local configured
 
-    if command git -C "$dots_dir" rev-parse --is-inside-work-tree; then
+    if is_git_repo; then
         # Check if provided URL is in remote
         while IFS= read -r remote; do
             while IFS= read -r configured; do
@@ -668,7 +677,8 @@ dotclone(){
         return 1
     elif [[ -d "$dots_dir" ]]; then
         # Check if its a git repo
-        if is_git_repo; then
+        if is_url_in_remote; then
+            # Check if there remote with provided URL
             if [[ -n "$remote" ]]; then
                 error "'$url' is already cloned"
                 echo "You may want to use '$0 pull' to update it"
@@ -717,7 +727,7 @@ dotpull(){
         return 1
     fi
 
-    if [[ -d "$dots_dir/.git" ]]; then
+    if is_git_repo; then
         # Fetch then pull
         if command git -C "$dots_dir" fetch --all; then
             if command git -C "$dots_dir" pull  --ff-only; then
@@ -738,8 +748,45 @@ dotpull(){
         return 1
     fi
 
+}
+
+# push changes to remote
+# Weary basic and limited functionality, but it always works with $dots_dir only
+# If user want more, they always can go and do whatever they want by hand
+dotpush(){
+
+    # Don't accept any arguments
+    if [[ "$#" -ne 0 ]]; then
+        error "Too many arguments"
+        return 1
+    # Check if Git installed
+    elif ! command -v git >/dev/null; then
+        error "Git not installed. Please, install it first"
+        return 1
+    # Check if $dest_dir exist
+    elif ! [[ -d "$dots_dir" ]]; then
+        error "Destination directory do not exist"
+        echo "Use '$0 clone <URL>' to clone git repository"
+        return 1
+    fi
+
+    if is_git_repo; then
+        # Push
+        if command git -C "$dots_dir" push; then
+            echo ""
+            echo "Success: Repository uploaded."
+            return 0
+        else
+            error "Unable to push"
+            return 1
+        fi
+    else
+        error "Not a Git repository: $dots_dir"
+        return 1
+    fi
 
 }
+
 
 # Make sure $dots_dir is configured
 if [[ -z "$dots_dir" ]]; then
@@ -772,6 +819,10 @@ case "$1" in
     pull)
         shift
         dotpull "$@" || exit $?
+        ;;
+    push)
+        shift
+        dotpush "$@" || exit $?
         ;;
     *)
         error "Not supported parameter"
