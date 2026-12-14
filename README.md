@@ -28,18 +28,18 @@ In its basis, it can only:
 - palace symlinks where original was or supposed to be
 - repklaece symlink back to original
 - remove only symlinks which poins to coresponding location internaly
+- clone git repositories
+- pull changes from git repository
 
-It can take original files or directories as input, move it to its management directory mirorring exact relative location to `$HOME` there and placa sumlink where original was pointing to the new location.
+It can `adopt` original files or directories as input, move it to its management directory mirorring exact relative location to `$HOME` there and placa sumlink where original was pointing to the new location.
 
-It also possible to restore symlink back to original, in that case original will be mowed from managed directory.
+It also possible to `restore` symlink back to original, in that case original will be mowed from managed directory.
 
-If mangent directory have file or directory that yet not exist inside home, user can just apply that object and link will automatially plased to exact source they pointed. If source do not exist, script wil throw an error and not place dangling symlink.
+If mangent directory have file or directory that yet not exist inside home, user can just `apply` that object and link will automatially plased to exact source they pointed. If source do not exist, script wil throw an error and not place dangling symlink.
 
-Even possible to remove symlink without moving original to the home. Usewfull if you want just get rid of that config file on machine but not to move out fron the repo.
+Even possible to `remove` symlink without moving original to the home. Usewfull if you want just get rid of that config file on machine but not to move out fron the repo.
 
-## Waht it can't
-
-It can't manage git repo and do any modification of files. All this is Up to user.
+Weary basic git functionality. Only `clone`, `pull` and `push` are available, without arguments to keep things simple.
 
 ## Usage
 
@@ -54,7 +54,7 @@ Accepted only those that located inside your `~` (`$HOME`) directory.
 
 ### Restore symlink back to original
 
-If you `adoped` some file, and than desided you dot to manage it anymoreb ut have original in place, you can restore it.
+If you `adopt`ed some file, and than desided you dot to manage it anymoreb ut have original in place, you can restore it.
 
 ```bash
 tildlin restore ~/path/to/file
@@ -88,6 +88,30 @@ If you want to remove managed symlinks, but be sure only ones managed with `tild
 tildlin rm ~/path/to/file
 ```
 
+### Clone repository
+
+```bash
+tildlin clone <URL>
+```
+
+No extra git arguments accepted. It only clones git repository to the managed directory.
+
+### Pull
+
+```bash
+tildlin pull
+```
+
+Also no arguments accepted. If fast forward not available, you'll get notified with usual git error.
+
+### Push
+
+```bash
+tilding push
+```
+
+Same as with `pull`. 
+
 ## Parameters
 
 | name | description | options |
@@ -96,8 +120,7 @@ tildlin rm ~/path/to/file
 | `restore` | Restores original files on place of the symlinks pointing to corecponding location |   |
 | `apply` | Places symlinks  at coresponding locations pointing to the manged files taken as input | `-b` `--backup` - if inside `$HOME` directory target already exist, it wll create backup of it instead of skipping |
 | `rm` | Removes only symlinks at `$HOME` pointind to coresponding file inside managed directory. If target is a directory, will remove links inside it |   |
-
-
-## TODO:
-- Automatically clone repo from remote to the expected location
-- add option `-r` for `rm` function to recursively instead of doing it by default
+| `clone` | Clones git repository. Can only take one URL without any arguments. Automatically clones inside managed directory. |   |
+| `pull` | Performs `git pull --ff-only` in managed directory. No arguments are accepted. |   |
+| `push` | Performs `git push` for managed directory. No arguments are accepted. require to git repository and remote to be setup |    |
+| `remote` | Setups git remote URL. |    |
