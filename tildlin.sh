@@ -4,7 +4,7 @@
 # Script for managing dotfiles.
 # Manages all dotfiles inside separate directory which mirrors layout of users HOME
 # It can:
-# copy files from HOME directory to the $HOME/dotfiles
+# copy files from HOME directory to the $HOME/.local/share/tildlin/dotfiles
 # and automatically create symlinks on their places
 # Restore those symlinks back to files
 # Place symlinks of the files to their corresponding locations
@@ -14,12 +14,12 @@ set -e
 
 # Check if at least one argument exist
 if [[ $# -lt 1 ]] ; then
-    echo "$0 [parameter] [filename]"
+    echo "tildlin [parameter] [filename]"
     exit 1
 fi
 
-readonly dots_dir="$HOME/.local/share/dotfiles"
-readonly dots_backup_dir="$HOME/.local/share/dotfiles_backup"
+readonly dots_dir="$HOME/.local/share/tildlin/dotfiles"
+readonly dots_backup_dir="$HOME/.local/share/tildlin/dotfiles_backup"
 
 #####
 # Helper functions
@@ -32,38 +32,15 @@ error() {
 
 # check If its a git repo
 is_git_repo(){
-    if command git -C "$dots_dir" rev-parse --is-inside-work-tree &>/dev/null; then
-        return 0
-    else
-        return 1
-    fi
+    local top
+    top=$(git -C "$dots_dir" rev-parse --show-toplevel 2>/dev/null) || return 1
+    [[ "$top" == "$(realpath "$dots_dir")" ]]
 }
 
 # Check if get URL is in git remote and name of that remote name
 is_url_in_remote(){
-    local configured
-    local remote
-
-    if is_git_repo; then
-        # Check if provided URL is in remote
-        while IFS= read -r remote; do
-            while IFS= read -r configured; do
-                if [[ "$configured" == "$url" ]]; then
-                    # printf '%s\n' "$remote"
-                    return 0
-                fi
-            done < <(
-                {
-                    git -C "$dots_dir" remote get-url --all "$remote &>/dev/null"
-                    git -C "$dots_dir" remote get-url --push --all "$remote &>/dev/null"
-                } | sort -u
-            )
-        done < <(git -C "$dots_dir" remote)
-        # printf 'URL not found in configured remotes\n'
-        return 1
-    else
-        return 1
-    fi
+    is_git_repo || return 1
+    git -C "$dots_dir" remote -v | awk '{print $2}' | grep -qxF -- "$url"
 }
 
 ##### =========================
@@ -94,7 +71,7 @@ adopt(){
 
         # Validate arg. Skip all unacceptable files
         # check if file is exist without following symlinks (dangling symlinks are accepted)
-        if ! full_path=$(realpath -s "$arg"); then
+        if ! full_path=$(realpath -s "$arg" 2>/dev/null); then
             error "Unable to resolve path: '$arg'"
             (( error_counter += 1 ))
             continue
@@ -119,12 +96,8 @@ adopt(){
             (( error_counter += 1 ))
             continue
         # reject parent directory of $dots_dir
-        elif find "$full_path" -type d -name "$dots_dir" -print -quit | grep -q .; then
-            error "'Parent directory of '$dots_dir' not acceptable"
-            (( error_counter += 1 ))
-            continue
-        elif [[ -e "$in_home" && "$(realpath "$in_home")" == "$dots_path" ]]; then
-            error "'$arg' is inside applied directory"
+        elif [[ "$dots_dir" == "$full_path"/* ]]; then
+            error "Parent directory of '$dots_dir' not acceptable"
             (( error_counter += 1 ))
             continue
         fi
@@ -216,7 +189,7 @@ restore(){
 
         # Skip unaccountable input files
         # Check if file is valid
-        if ! full_path=$(realpath -s "$arg"); then
+        if ! full_path=$(realpath -s "$arg" 2>/dev/null); then
             error "Unable to resolve path: $arg"
             (( error_counter += 1 ))
             continue
@@ -322,12 +295,14 @@ apply(){
     local perform_backup
     local -a file_args
     local line
+    local backed_up
 
     error_counter=0
     success_counter=0
     time_stamp=$(date +%Y-%m-%d-%H%M%S)
     backup_limit=10
     perform_backup=false
+    backed_up=false
 
     # Check if argument specified
     if [[ $# -lt 1 ]] ; then
@@ -342,15 +317,9 @@ apply(){
                 perform_backup=true
                 current_backup_dir="$dots_backup_dir"/"$time_stamp"
 
-                # Make sure $dots_backup_dir is configured
-                if [[ -z "$dots_backup_dir" ]]; then
-                    error "Directory for dotfile backups is not configured"
-                    exit 1
-                fi
-
                 # number of existing backups
                 if mkdir -p -- "$dots_backup_dir"; then
-                    backup_count=$(find "$dots_backup_dir" -maxdepth 1 -type d -regex "\$dots_backup_dir/[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}-[0-9]\{6\}" | wc -l)
+                    backup_count=$(find "$dots_backup_dir" -mindepth 1 -maxdepth 1 -type d -name "????-??-??-??????" | wc -l)
                 else
                     error "Unable to create directory for backups: $dots_backup_dir"
                     echo "Automatic backups are impossible"
@@ -360,58 +329,80 @@ apply(){
                 fi
                 ;;
             -*)
-                error "Unsupported option"
-                exit 1
+                error "Unsupported option '$opt'"
+                return 1
                 ;;
             * ) file_args+=("$opt") ;;
         esac
     done
 
+    # Check if argument specified
+    if [[ "${#file_args[@]}" -eq 0 ]]; then
+        error "No files specified"
+        return 1
+    fi
+
     # main function loop
     for arg in "${file_args[@]}"; do
+
+        backed_up=false
+
+        # Remove trailing slashing
+        while [[ "$arg" == */ ]]; do
+            arg=${arg%/}
+        done
+        arg=${arg#./}
+
+        # $arg cleanup from $HOME in prompt and in relative location
+        # remove $HOME from $arg
+        if [[ "$arg" == "$HOME"/* ]]; then
+            arg="${arg#"$HOME/"}"
+        fi
+
         dots_path="$dots_dir/$arg"
         in_home="$HOME/$arg"
 
-        # Check if argument specified
-        if [[ $# -lt 1 ]] ; then
-            error "No files specified"
-            return 1
-        fi
-
         ### Verbose file validation
+        # echo "arg: $arg"
         # echo "Dotfiles location: $dots_path"
         # echo "In HOME location: $in_home"
 
         # Skip unacceptable input files
         # check if file exist inside DOTFIES, dangling symlinks are acceptable
         if [[ ! -e "$dots_path" && ! -L "$dots_path" ]]; then
-            error "'$arg' not managed by '$0'"
+            error "'$arg' not managed by 'tildlin'"
             (( error_counter += 1 ))
             continue
         # check if there already link in HOME pointing to corresponding dotfiles location
         elif [[ -L "$in_home" && "$(readlink "$in_home")" == "$dots_path" ]]; then
             echo "'$arg' is already applied"
+            continue
+        # reject files inside already applied directory
+        elif [[ -e "$in_home" && "$(realpath "$in_home")" == "$(realpath "$dots_path")" ]]; then
+            error "'$arg' is inside applied directory"
             (( error_counter += 1 ))
             continue
-        elif [[ -e "$in_home" && "$(realpath "$in_home")" == "$dots_path" ]]; then
-            error "'$arg' is inside applied directory"
+        # reject ".", ".." and ""
+        elif [[ "$arg" == "." || "$arg" == ".." || "$arg" == "" || "$arg" == ../* || "$arg" == */../* || "$arg" == */.. ]]; then
+            error "Unacceptable path: $arg"
             (( error_counter += 1 ))
             continue
         # check if it exists at corresponding location in HOME
         elif [[ -e "$in_home" || -L "$in_home" ]]; then
+
             # Perform backup if set
             if [[ "$perform_backup" == true ]]; then
 
                 # Delete oldest backup dir if total count of backups is higher then $backup_limit
                 while [[ "$backup_count" -ge "$backup_limit" ]]; do
                     # Get oldest
-                    IFS= read -r -d $'\0' line < <(find "$dots_backup_dir" -maxdepth 1 -type d -regex "$dots_backup_dir/[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}" -printf '%T@ %p\0' 2>/dev/null | sort -z -n)
+                    IFS= read -r -d $'\0' line < <(find "$dots_backup_dir" -mindepth 1 -maxdepth 1 -type d -name "????-??-??-??????" -printf '%T@ %p\0' 2>/dev/null | sort -z -n)
                     oldest_backup="${line#* }"
                     # prevent invalid deletion attempt
                     if [[ -z "$oldest_backup" ]]; then
                         error "Unable to identify oldest backup"
                         (( error_counter += 1 ))
-                        continue
+                        continue 2
                     fi
                     # Deleting what get before
                     if ! rm -rf "$oldest_backup"; then
@@ -443,6 +434,7 @@ apply(){
                     if mkdir -p "$(dirname "$current_backup_dir"/"$arg")"; then
                         if mv -- "$in_home" "$current_backup_dir"/"$arg"; then
                             echo "'$arg' backup created"
+                            backed_up=true
                         else
                             error "Unable to perform backup for: $arg"
                             (( error_counter += 1 ))
@@ -470,7 +462,7 @@ apply(){
             else
                 error "Unable to apply '$arg'"
                 # If arg was backed up, attempt to restore
-                if [[ -v "$current_backup_dir" ]]; then
+                if [[ "$backed_up" == true ]]; then
                     if ! mv -- "$current_backup_dir/$arg" "$in_home"; then
                         echo "Critical error: Unable to restore from backup: $arg"
                         echo "Current location: $current_backup_dir/$arg"
@@ -551,24 +543,25 @@ dotrm(){
                 recursive=true
                 ;;
             -*)
-                error "Unsupported option"
-                exit 1
+                error "Unsupported option '$opt'"
+                return 1
                 ;;
             * ) file_args+=("$opt") ;;
         esac
     done
 
+    # Check if argument specified
+    if [[ "${#file_args[@]}" -eq 0 ]]; then
+        error "No files specified"
+        return 1
+    fi
+
     # Main loop for argument
     for arg in "${file_args[@]}"; do
-        # Check if argument specified
-        if [[ $# -lt 1 ]] ; then
-            error "No files specified"
-            return 1
-        fi
 
         # Skip unaccountable input files
         # Check if file is valid
-        if ! full_path=$(realpath -s "$arg"); then
+        if ! full_path=$(realpath -s "$arg" 2>/dev/null); then
             error "Unable to resolve path: $arg"
             (( error_counter += 1 ))
             continue
@@ -607,6 +600,12 @@ dotrm(){
                     if ! command mapfile -d '' -t link_list < "$find_output"; then
                         error "Unable to write an array of found symlinks"
                         (( error_counter += 1 ))
+                        # Delete previously created temp file
+                        if ! command rm -f -- "$find_output"; then
+                            error "Unable to delete temporary file"
+                            (( error_counter += 1 ))
+                            continue
+                        fi
                         continue
                     fi
                 else
@@ -620,6 +619,12 @@ dotrm(){
                     if ! command mapfile -d '' -t link_list < "$find_output"; then
                         error "Unable to write an array of found symlinks"
                         (( error_counter += 1 ))
+                        # Delete previously created temp file
+                        if ! command rm -f -- "$find_output"; then
+                            error "Unable to delete temporary file"
+                            (( error_counter += 1 ))
+                            continue
+                        fi
                         continue
                     fi
                 else
@@ -711,12 +716,12 @@ dotclone(){
     # Check if url provided
     if [[ -z "$url" ]]; then
         error "Repository not provided"
-        echo "Usage: $0 clone <git-repo-url>"
+        echo "Usage: tildlin clone <git-repo-url>"
         return 1
     # Check if there exactly one parameter
     elif [[ "$#" -ne 1 ]]; then
         error "Exactly one parameter accepted"
-        echo "Usage: $0 clone <git-repo-url>"
+        echo "Usage: tildlin clone <git-repo-url>"
         return 1
     # Check if Git installed
     elif ! command -v git >/dev/null; then
@@ -732,7 +737,7 @@ dotclone(){
             # Check if there remote with provided URL
             if is_url_in_remote; then
                 error "'$url' is already cloned"
-                echo "You may want to use '$0 pull' to update it"
+                echo "You may want to use 'tildlin pull' to update it"
                 return 1
             else
                 error "'$dots_dir' is a git repository but it doesn't have remote with provided url"
@@ -750,7 +755,7 @@ dotclone(){
     if command git clone -- "$url" "$dots_dir"; then
         echo "Success: Cloned to $dots_dir"
         echo "You can now apply cloned files by one or by directory"
-        echo "To do it use '$0 apply' followed by file name or directory and path relative to their location inside $HOME"
+        echo "To do it use 'tildlin apply' followed by file name or directory and path relative to their location inside $HOME"
         return 0
     else
         error "Unable to clone repository"
@@ -774,7 +779,7 @@ dotpull(){
     # Check if $dest_dir exist
     elif ! [[ -d "$dots_dir" ]]; then
         error "Destination directory do not exist"
-        echo "Use '$0 clone <URL>' to clone git repository"
+        echo "Use 'tildlin clone <URL>' to clone git repository"
         return 1
     fi
 
@@ -784,7 +789,7 @@ dotpull(){
             if command git -C "$dots_dir" pull  --ff-only; then
                 echo "Success: Repository updated."
                 echo "You can apply files now."
-                echo "Use '$0 apply <path/to/file>'"
+                echo "Use 'tildlin apply <path/to/file>'"
                 return 0
             else
                 error "Unable to pull from remote."
@@ -817,7 +822,7 @@ dotpush(){
     # Check if $dest_dir exist
     elif ! [[ -d "$dots_dir" ]]; then
         error "Destination directory do not exist"
-        echo "Use '$0 clone <URL>' to clone git repository"
+        echo "Use 'tildlin clone <URL>' to clone git repository"
         return 1
     fi
 
@@ -876,6 +881,6 @@ case "$1" in
         dotpush "$@" || exit $?
         ;;
     *)
-        error "Not supported parameter"
+        error "Not supported parameter '$1'"
         exit 1
 esac
