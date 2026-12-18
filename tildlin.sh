@@ -359,6 +359,13 @@ apply(){
             arg="${arg#"$HOME/"}"
         fi
 
+        # reject ".", ".." and ""
+        if [[ "$arg" == "." || "$arg" == ".." || "$arg" == "" || "$arg" == ../* || "$arg" == */../* || "$arg" == */.. ]]; then
+            error "Unacceptable path: $arg"
+            (( error_counter += 1 ))
+            continue
+        fi
+
         dots_path="$dots_dir/$arg"
         in_home="$HOME/$arg"
 
@@ -380,11 +387,6 @@ apply(){
         # reject files inside already applied directory
         elif [[ -e "$in_home" && "$(realpath "$in_home")" == "$(realpath "$dots_path")" ]]; then
             error "'$arg' is inside applied directory"
-            (( error_counter += 1 ))
-            continue
-        # reject ".", ".." and ""
-        elif [[ "$arg" == "." || "$arg" == ".." || "$arg" == "" || "$arg" == ../* || "$arg" == */../* || "$arg" == */.. ]]; then
-            error "Unacceptable path: $arg"
             (( error_counter += 1 ))
             continue
         # check if it exists at corresponding location in HOME
