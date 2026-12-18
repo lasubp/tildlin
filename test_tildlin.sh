@@ -1,0 +1,627 @@
+#!/bin/bash
+#
+# Test suite for tildlin.
+#
+# Usage:
+#   ./test_tildlin.sh [path-to-tildlin] [name-filter]
+#
+# Examples:
+#   ./test_tildlin.sh ./tildlin            # run everything
+#   ./test_tildlin.sh ./tildlin apply      # run only tests whose name contains "apply"
+#
+# Every test runs in its own throw-away HOME under a temp directory, so your
+# real files are never touched. Requires: bash 4+, GNU coreutils/findutils, git >= 2.28.
+
+# shellcheck disable=SC2329,SC2317  # t_* tests are invoked dynamically by the runner
+
+TILDLIN_ARG="${1:-./tildlin}"
+FILTER="${2:-}"
+
+if [[ ! -f "$TILDLIN_ARG" ]]; then
+    echo "tildlin script not found: $TILDLIN_ARG" >&2
+    exit 2
+fi
+TILDLIN="$(realpath "$TILDLIN_ARG")"
+
+TMP_ROOT="$(realpath "$(mktemp -d)")"
+trap 'rm -rf "$TMP_ROOT"' EXIT
+
+# Allow commits and keep git away from any real config
+export GIT_AUTHOR_NAME=tester GIT_AUTHOR_EMAIL=tester@example.com
+export GIT_COMMITTER_NAME=tester GIT_COMMITTER_EMAIL=tester@example.com
+export GIT_CONFIG_NOSYSTEM=1
+
+#####
+# Helpers (names must not start with "t_", that prefix marks test cases)
+#####
+
+new_env() {
+    TEST_ROOT="$(mktemp -d "$TMP_ROOT/t.XXXXXX")"
+    export HOME="$TEST_ROOT/home"
+    mkdir -p "$HOME"
+    DOTS="$HOME/.local/share/tildlin/dotfiles"
+    BK="$HOME/.local/share/tildlin/dotfiles_backup"
+    cd "$HOME" || exit 2
+}
+
+# mkfile PATH CONTENT : create file with parents
+mkfile() {
+    mkdir -p "$(dirname "$1")"
+    printf '%s' "$2" > "$1"
+}
+
+# mkdots RELPATH CONTENT : create file inside the managed directory
+mkdots() {
+    mkfile "$DOTS/$1" "$2"
+}
+
+# run ARGS... : run tildlin, result in $OUT (stdout+stderr) and $RC
+run() {
+    OUT="$("$TILDLIN" "$@" 2>&1 </dev/null)"
+    RC=$?
+}
+
+fail() {
+    echo "    FAIL: $*"
+    FAILS=$((FAILS + 1))
+}
+
+assert_ok()      { [[ $RC -eq 0 ]] || fail "expected exit 0, got $RC. Output: $OUT"; }
+assert_fails()   { [[ $RC -ne 0 ]] || fail "expected nonzero exit, got 0. Output: $OUT"; }
+assert_out()     { [[ "$OUT" == *"$1"* ]] || fail "output does not contain '$1'. Output: $OUT"; }
+assert_missing() { [[ ! -e "$1" && ! -L "$1" ]] || fail "$1 should not exist"; }
+assert_regular() { [[ -f "$1" && ! -L "$1" ]] || fail "$1 should be a regular file"; }
+assert_dir()     { [[ -d "$1" && ! -L "$1" ]] || fail "$1 should be a real directory"; }
+assert_content() { [[ "$(<"$1")" == "$2" ]] || fail "$1 should contain '$2'"; }
+assert_link_to() {
+    [[ -L "$1" && "$(readlink "$1")" == "$2" ]] \
+        || fail "$1 should be a symlink to $2 (is: $(readlink "$1" 2>/dev/null || echo 'not a link'))"
+}
+count_dirs() { find "$1" -mindepth 1 -maxdepth 1 -type d | wc -l; }
+
+# Local "remote" with one commit on main, plus a working clone ($SEED) to push more
+make_remote() {
+    REMOTE="$TEST_ROOT/remote.git"
+    SEED="$TEST_ROOT/seed"
+    git init -q --bare -b main "$REMOTE"
+    git init -q -b main "$SEED"
+    mkfile "$SEED/.bashrc" "from-remote"
+    git -C "$SEED" add -A
+    git -C "$SEED" commit -q -m init
+    git -C "$SEED" remote add origin "$REMOTE"
+    git -C "$SEED" push -q origin main
+}
+
+#####
+# CLI basics
+#####
+
+t_cli_no_args() {
+    run
+    assert_fails
+}
+
+t_cli_unknown_command() {
+    run frobnicate
+    assert_fails
+    assert_out "frobnicate"
+}
+
+t_cli_home_unset() {
+    OUT="$(env -u HOME "$TILDLIN" adopt x 2>&1)"
+    RC=$?
+    assert_fails
+    assert_out "HOME"
+}
+
+#####
+# adopt
+#####
+
+t_adopt_file() {
+    mkfile "$HOME/test/dir/file" "hello"
+    run adopt test/dir/file
+    assert_ok
+    assert_link_to "$HOME/test/dir/file" "$DOTS/test/dir/file"
+    assert_regular "$DOTS/test/dir/file"
+    assert_content "$DOTS/test/dir/file" "hello"
+}
+
+t_adopt_absolute_path_other_cwd() {
+    mkfile "$HOME/.vimrc" "set nu"
+    cd /tmp || exit 2
+    run adopt "$HOME/.vimrc"
+    assert_ok
+    assert_link_to "$HOME/.vimrc" "$DOTS/.vimrc"
+}
+
+t_adopt_directory() {
+    mkfile "$HOME/.config/app/a" "A"
+    mkfile "$HOME/.config/app/b" "B"
+    run adopt .config/app
+    assert_ok
+    assert_link_to "$HOME/.config/app" "$DOTS/.config/app"
+    assert_content "$DOTS/.config/app/a" "A"
+    assert_content "$DOTS/.config/app/b" "B"
+}
+
+t_adopt_directory_trailing_slash() {
+    mkfile "$HOME/.config/app/a" "A"
+    run adopt .config/app/
+    assert_ok
+    assert_link_to "$HOME/.config/app" "$DOTS/.config/app"
+}
+
+t_adopt_spaces_in_name() {
+    mkfile "$HOME/my dir/my file.conf" "spaced"
+    run adopt "my dir/my file.conf"
+    assert_ok
+    assert_link_to "$HOME/my dir/my file.conf" "$DOTS/my dir/my file.conf"
+    assert_content "$DOTS/my dir/my file.conf" "spaced"
+}
+
+t_adopt_rejects_bad_targets() {
+    mkfile "$TEST_ROOT/outside" "x"
+    mkdir -p "$DOTS"
+
+    run adopt does-not-exist
+    assert_fails
+
+    run adopt "$TEST_ROOT/outside"
+    assert_fails
+    assert_regular "$TEST_ROOT/outside"
+
+    run adopt "$HOME"
+    assert_fails
+
+    run adopt "$DOTS"
+    assert_fails
+
+    run adopt "$HOME/.local"
+    assert_fails
+    assert_dir "$HOME/.local"
+}
+
+t_adopt_refuses_when_destination_exists() {
+    mkdots "file" "managed"
+    mkfile "$HOME/file" "mine"
+    run adopt file
+    assert_fails
+    assert_regular "$HOME/file"
+    assert_content "$HOME/file" "mine"
+    assert_content "$DOTS/file" "managed"
+}
+
+t_adopt_partial_failure_continues() {
+    mkfile "$HOME/good" "1"
+    run adopt missing good
+    assert_fails
+    assert_link_to "$HOME/good" "$DOTS/good"
+}
+
+t_adopt_symlinks_are_moved_unchanged() {
+    mkdir -p "$HOME/d"
+    ln -s ../nowhere "$HOME/d/rel"          # relative and dangling
+    run adopt d/rel
+    assert_ok
+    assert_out "symlink"
+    assert_link_to "$DOTS/d/rel" "../nowhere"   # target text untouched
+    assert_link_to "$HOME/d/rel" "$DOTS/d/rel"
+}
+
+#####
+# restore
+#####
+
+t_restore_file() {
+    mkfile "$HOME/f" "data"
+    run adopt f
+    run restore f
+    assert_ok
+    assert_regular "$HOME/f"
+    assert_content "$HOME/f" "data"
+    assert_missing "$DOTS/f"
+}
+
+t_restore_directory() {
+    mkfile "$HOME/.config/app/a" "A"
+    run adopt .config/app
+    run restore .config/app
+    assert_ok
+    assert_dir "$HOME/.config/app"
+    assert_content "$HOME/.config/app/a" "A"
+    assert_missing "$DOTS/.config/app"
+}
+
+t_restore_adopt_roundtrip_twice() {
+    mkfile "$HOME/f" "data"
+    run adopt f;   assert_ok
+    run restore f; assert_ok
+    run adopt f;   assert_ok
+    assert_link_to "$HOME/f" "$DOTS/f"
+}
+
+t_restore_rejects_foreign_link() {
+    mkfile "$TEST_ROOT/other" "o"
+    ln -s "$TEST_ROOT/other" "$HOME/foreign"
+    run restore foreign
+    assert_fails
+    assert_link_to "$HOME/foreign" "$TEST_ROOT/other"
+}
+
+t_restore_rejects_regular_file_and_outside() {
+    mkfile "$HOME/plain" "p"
+    run restore plain
+    assert_fails
+    assert_regular "$HOME/plain"
+
+    mkfile "$TEST_ROOT/outside" "x"
+    run restore "$TEST_ROOT/outside"
+    assert_fails
+}
+
+#####
+# apply
+#####
+
+t_apply_nested_file_on_clean_tree() {
+    mkdots ".config/nvim/init.lua" "lua"
+    run apply .config/nvim/init.lua
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+    assert_dir "$HOME/.config/nvim"
+}
+
+t_apply_directory() {
+    mkdots ".config/nvim/init.lua" "lua"
+    run apply .config/nvim
+    assert_ok
+    assert_link_to "$HOME/.config/nvim" "$DOTS/.config/nvim"
+}
+
+t_apply_argument_forms() {
+    mkdots ".config/nvim/init.lua" "lua"
+    local form
+    for form in ".config/nvim/" "./.config/nvim" ".config/nvim//" "$HOME/.config/nvim" "$HOME/.config/nvim/"; do
+        rm -f "$HOME/.config/nvim"
+        run apply "$form"
+        assert_ok
+        assert_link_to "$HOME/.config/nvim" "$DOTS/.config/nvim"
+    done
+}
+
+t_apply_independent_of_cwd() {
+    mkdots ".config/a" "a"
+    mkdots ".config/b" "b"
+    cd /tmp || exit 2
+    run apply .config/a
+    assert_ok
+    assert_link_to "$HOME/.config/a" "$DOTS/.config/a"
+    cd "$HOME/.config" || exit 2
+    run apply .config/b
+    assert_ok
+    assert_link_to "$HOME/.config/b" "$DOTS/.config/b"
+}
+
+t_apply_already_applied() {
+    mkdots "f" "x"
+    run apply f; assert_ok
+    run apply f
+    assert_ok
+    assert_out "already applied"
+}
+
+t_apply_existing_without_backup_is_refused() {
+    mkdots ".bashrc" "theirs"
+    mkfile "$HOME/.bashrc" "mine"
+    run apply .bashrc
+    assert_fails
+    assert_regular "$HOME/.bashrc"
+    assert_content "$HOME/.bashrc" "mine"
+}
+
+t_apply_with_backup() {
+    mkdots ".bashrc" "theirs"
+    mkdots ".zshrc" "theirs-z"
+    mkfile "$HOME/.bashrc" "mine"
+    mkfile "$HOME/.zshrc" "mine-z"
+    run apply -b .bashrc
+    assert_ok
+    assert_link_to "$HOME/.bashrc" "$DOTS/.bashrc"
+    local bk
+    bk="$(find "$BK" -type f -name .bashrc | head -n1)"
+    assert_content "$bk" "mine"
+
+    run apply .zshrc --backup        # option after the file, long form
+    assert_ok
+    assert_link_to "$HOME/.zshrc" "$DOTS/.zshrc"
+}
+
+t_apply_backup_keeps_nested_path() {
+    mkdots ".config/x/y" "theirs"
+    mkfile "$HOME/.config/x/y" "mine"
+    run apply -b .config/x/y
+    assert_ok
+    local bk
+    bk="$(find "$BK" -type f -path '*/.config/x/y' | head -n1)"
+    assert_content "$bk" "mine"
+}
+
+t_apply_backup_two_files_only_first_exists() {
+    mkfile "$HOME/a" "mine-a"
+    mkdots "a" "dots-a"
+    mkdots "b" "dots-b"
+    run apply -b a b
+    assert_ok
+    assert_link_to "$HOME/a" "$DOTS/a"
+    assert_link_to "$HOME/b" "$DOTS/b"
+    [[ "$(count_dirs "$BK")" -eq 1 ]] || fail "expected exactly one backup directory"
+}
+
+t_apply_backup_of_dangling_symlink() {
+    mkdots "f" "x"
+    ln -s /nonexistent/target "$HOME/f"
+    run apply -b f
+    assert_ok
+    assert_link_to "$HOME/f" "$DOTS/f"
+}
+
+t_apply_backup_rotation_keeps_ten() {
+    local i name
+    for i in $(seq 1 10); do
+        name="$(printf '2020-01-01-0000%02d' "$i")"
+        mkdir -p "$BK/$name"
+        touch -d "@$((1600000000 + i))" "$BK/$name"
+    done
+    mkfile "$HOME/f" "old"
+    mkdots "f" "new"
+    run apply -b f
+    assert_ok
+    [[ "$(count_dirs "$BK")" -eq 10 ]] || fail "expected 10 backups, got $(count_dirs "$BK")"
+    assert_missing "$BK/2020-01-01-000001"      # the oldest one is gone
+    [[ -d "$BK/2020-01-01-000010" ]] || fail "newest old backup should be kept"
+}
+
+t_apply_rejects_empty_dot_dotdot() {
+    mkdots "f" "x"
+    run apply "";   assert_fails
+    run apply ".";  assert_fails
+    run apply "..";  assert_fails
+    assert_missing "$TEST_ROOT/f"
+}
+
+t_apply_dotdot_cannot_escape_home() {
+    # Needs the ".." check. Fails until that check is added.
+    mkdir -p "$DOTS/../escape"
+    run apply ../escape
+    assert_fails
+    assert_missing "$TEST_ROOT/escape"
+}
+
+t_apply_no_files_and_bad_option() {
+    run apply;           assert_fails
+    run apply -b;        assert_fails
+    mkdots "f" "x"
+    run apply -x f;      assert_fails
+    assert_missing "$HOME/f"
+}
+
+t_apply_not_managed() {
+    run apply nothing-here
+    assert_fails
+    assert_out "not managed"
+}
+
+t_apply_inside_applied_directory_does_not_clobber() {
+    mkdots ".config/nvim/init.lua" "lua"
+    run apply .config/nvim; assert_ok
+    run apply -b .config/nvim/init.lua
+    assert_fails
+    assert_regular "$DOTS/.config/nvim/init.lua"
+    assert_content "$DOTS/.config/nvim/init.lua" "lua"
+}
+
+#####
+# rm
+#####
+
+t_rm_single_link() {
+    mkfile "$HOME/f" "x"
+    run adopt f
+    run rm f
+    assert_ok
+    assert_missing "$HOME/f"
+    assert_regular "$DOTS/f"            # managed copy is untouched
+}
+
+t_rm_directory_non_recursive_vs_recursive() {
+    mkdots ".config/a" "a"
+    mkdots ".config/sub/b" "b"
+    run apply .config/a .config/sub/b; assert_ok
+
+    run rm .config
+    assert_ok
+    assert_missing "$HOME/.config/a"
+    assert_link_to "$HOME/.config/sub/b" "$DOTS/.config/sub/b"
+
+    run rm -r .config
+    assert_ok
+    assert_missing "$HOME/.config/sub/b"
+    assert_regular "$DOTS/.config/sub/b"
+}
+
+t_rm_refuses_foreign_link() {
+    mkfile "$TEST_ROOT/other" "o"
+    ln -s "$TEST_ROOT/other" "$HOME/foreign"
+    run rm foreign
+    assert_fails
+    assert_link_to "$HOME/foreign" "$TEST_ROOT/other"
+}
+
+t_rm_refuses_regular_file_and_outside() {
+    mkfile "$HOME/plain" "p"
+    run rm plain
+    assert_fails
+    assert_regular "$HOME/plain"
+    run rm /etc
+    assert_fails
+}
+
+t_rm_directory_without_links() {
+    mkdir -p "$HOME/empty"
+    run rm empty
+    assert_fails
+}
+
+t_rm_no_files_and_bad_option() {
+    run rm;        assert_fails
+    run rm -r;     assert_fails
+    run rm -x f;   assert_fails
+}
+
+#####
+# clone / pull / push
+#####
+
+t_clone_fresh() {
+    make_remote
+    run clone "$REMOTE"
+    assert_ok
+    assert_content "$DOTS/.bashrc" "from-remote"
+}
+
+t_clone_into_existing_empty_dir() {
+    make_remote
+    mkdir -p "$DOTS"
+    run clone "$REMOTE"
+    assert_ok
+    assert_content "$DOTS/.bashrc" "from-remote"
+}
+
+t_clone_same_url_twice() {
+    make_remote
+    run clone "$REMOTE"; assert_ok
+    run clone "$REMOTE"
+    assert_fails
+    assert_out "already cloned"
+}
+
+t_clone_different_url_into_existing_repo() {
+    make_remote
+    git init -q --bare "$TEST_ROOT/other.git"
+    run clone "$REMOTE"; assert_ok
+    run clone "$TEST_ROOT/other.git"
+    assert_fails
+    assert_out "doesn't have remote"
+}
+
+t_clone_into_non_empty_dir() {
+    make_remote
+    mkdots "something" "x"
+    run clone "$REMOTE"
+    assert_fails
+    assert_out "not empty"
+    assert_content "$DOTS/something" "x"
+}
+
+t_clone_bad_arguments() {
+    make_remote
+    run clone;                    assert_fails
+    run clone "$REMOTE" extra;    assert_fails
+    run clone "$TEST_ROOT/nope";  assert_fails
+}
+
+t_clone_when_home_is_a_git_repo() {
+    # An empty dots dir inside a repo-tracked HOME must not count as "a git repo"
+    make_remote
+    git init -q -b main "$HOME"
+    mkdir -p "$DOTS"
+    run clone "$REMOTE"
+    assert_ok
+    assert_content "$DOTS/.bashrc" "from-remote"
+}
+
+t_pull_gets_new_commits() {
+    make_remote
+    run clone "$REMOTE"; assert_ok
+    mkfile "$SEED/new-file" "new"
+    git -C "$SEED" add -A
+    git -C "$SEED" commit -q -m second
+    git -C "$SEED" push -q origin main
+    run pull
+    assert_ok
+    assert_content "$DOTS/new-file" "new"
+}
+
+t_push_sends_commits() {
+    make_remote
+    run clone "$REMOTE"; assert_ok
+    mkfile "$DOTS/local-file" "local"
+    git -C "$DOTS" add -A
+    git -C "$DOTS" commit -q -m local
+    run push
+    assert_ok
+    local n
+    n="$(git -C "$REMOTE" log --oneline main | wc -l)"
+    (( n == 2 )) || fail "remote should have 2 commits, has $n"
+}
+
+t_pull_push_without_repo() {
+    run pull; assert_fails
+    run push; assert_fails
+    mkdir -p "$DOTS"
+    run pull
+    assert_fails
+    assert_out "Not a Git repository"
+    run push
+    assert_fails
+    assert_out "Not a Git repository"
+}
+
+t_pull_push_reject_arguments() {
+    make_remote
+    run clone "$REMOTE"; assert_ok
+    run pull extra; assert_fails
+    run push extra; assert_fails
+}
+
+t_pull_when_home_is_a_git_repo_and_dots_empty() {
+    git init -q -b main "$HOME"
+    mkdir -p "$DOTS"
+    run pull
+    assert_fails
+    assert_out "Not a Git repository"
+}
+
+#####
+# Runner
+#####
+
+passed=0
+failed=0
+failed_list=()
+
+for fn in $(compgen -A function t_); do
+    if [[ -n "$FILTER" && "$fn" != *"$FILTER"* ]]; then
+        continue
+    fi
+    out="$( ( FAILS=0; new_env; "$fn"; (( FAILS == 0 )) ) 2>&1 )"
+    rc=$?
+    if [[ $rc -eq 0 ]]; then
+        printf 'PASS  %s\n' "$fn"
+        passed=$((passed + 1))
+    else
+        printf 'FAIL  %s\n' "$fn"
+        [[ -n "$out" ]] && printf '%s\n' "$out"
+        failed=$((failed + 1))
+        failed_list+=("$fn")
+    fi
+done
+
+echo
+echo "Passed: $passed   Failed: $failed"
+if (( failed > 0 )); then
+    printf '  - %s\n' "${failed_list[@]}"
+    exit 1
+fi
+exit 0
