@@ -43,6 +43,21 @@ is_url_in_remote(){
     git -C "$dots_dir" remote -v | awk '{print $2}' | grep -qxF -- "$url"
 }
 
+# Expand directories for apply function
+# takes directory and depth
+# returns files inside taken directory on depth
+expand_dir() {   # $1 = base directory in dots_dir, $2 = depth (0 = unlimited)
+    local base=$1 d=$2
+    if (( d == 0 )); then
+        find "$base" -mindepth 1 -name .git -prune -o ! -type d -print0
+    else
+        # files and symlinks at any level up to d
+        find "$base" -mindepth 1 -maxdepth "$d" -name .git -prune -o ! -type d -print0
+        # directories exactly at level d are linked as a unit
+        find "$base" -mindepth "$d" -maxdepth "$d" -name .git -prune -o -type d -print0
+    fi
+}
+
 ##### =========================
 # End of helper functions
 #####
@@ -293,9 +308,14 @@ apply(){
     local oldest_backup
     local backup_limit
     local perform_backup
+    local -a input_args
     local -a file_args
     local line
     local backed_up
+    local recursive
+    local depth
+    local file
+    local is_empty
 
     error_counter=0
     success_counter=0
@@ -303,6 +323,7 @@ apply(){
     backup_limit=10
     perform_backup=false
     backed_up=false
+    recursive=false
 
     # Check if argument specified
     if [[ $# -lt 1 ]] ; then
@@ -311,8 +332,8 @@ apply(){
     fi
 
     # Parse option for backup
-    for opt in "$@"; do
-        case "$opt" in
+    while (( $# > 0 )); do
+        case "$1" in
             -b|--backup )
                 perform_backup=true
                 current_backup_dir="$dots_backup_dir"/"$time_stamp"
@@ -325,33 +346,82 @@ apply(){
                     echo "Automatic backups are impossible"
                     perform_backup=false
                     (( error_counter += 1 ))
-                    continue
                 fi
                 ;;
+            -r|--recursive)
+                recursive=true
+                depth=1
+                ;;
+            -d=*|--depth=*)
+                depth=${1#*=}
+                if ! [[ "$depth" =~ ^[0-9]+$ ]]; then
+                    echo "Error: '$1': Only numeric values of depth are asseptible."
+                    return 1
+                fi
+                recursive=true
+                ;;
             -*)
-                error "Unsupported option '$opt'"
+                error "Unsupported option '$1'"
                 return 1
                 ;;
-            * ) file_args+=("$opt") ;;
+            * ) input_args+=("$1") ;;
         esac
+        shift
     done
 
     # Check if argument specified
-    if [[ "${#file_args[@]}" -eq 0 ]]; then
+    if [[ "${#input_args[@]}" -eq 0 ]]; then
         error "No files specified"
         return 1
     fi
 
-    # main function loop
-    for arg in "${file_args[@]}"; do
-
-        backed_up=false
+    # recursion
+    for arg in "${input_args[@]}"; do
+        is_empty=true
 
         # Remove trailing slashing
         while [[ "$arg" == */ ]]; do
             arg=${arg%/}
         done
         arg=${arg#./}
+
+        # $arg cleanup from $HOME in prompt and in relative location
+        # remove $HOME from $arg
+        if [[ "$arg" == "$HOME"/* ]]; then
+            arg="${arg#"$HOME/"}"
+        fi
+
+        # reject ".", ".." and ""
+        if [[ "$arg" == "." || "$arg" == ".." || "$arg" == "" || "$arg" == ../* || "$arg" == */../* || "$arg" == */.. ]]; then
+            error "Unacceptable path: $arg"
+            (( error_counter += 1 ))
+            continue
+        fi
+
+        dots_path="$dots_dir/$arg"
+        in_home="$HOME/$arg"
+
+        # get files inside directory if --recursive set
+        if [[ "$recursive" == true && -d "$dots_path" ]]; then
+            while IFS= read -r -d '' file; do
+                file_args+=("${file#"$dots_dir/"}")
+                is_empty=false
+            done < <(expand_dir "$dots_path" "$depth")
+            if [[ "$is_empty" == true ]]; then
+                error "Nothing to apply in: $arg"
+                (( error_counter += 1 ))
+                continue
+            fi
+
+        else
+            file_args+=("$arg")
+        fi
+    done
+
+    # main function loop
+    for arg in "${file_args[@]}"; do
+
+        backed_up=false
 
         # $arg cleanup from $HOME in prompt and in relative location
         # remove $HOME from $arg

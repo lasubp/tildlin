@@ -279,6 +279,43 @@ t_apply_directory() {
     assert_link_to "$HOME/.config/nvim" "$DOTS/.config/nvim"
 }
 
+t_apply_directory_recursively() {
+    mkdots ".config/nvim/init.lua" "lua"
+    run apply .config/nvim -r
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+    assert_dir "$HOME/.config/nvim"
+}
+
+t_apply_depth_invalid_value() {
+    mkdots ".config/nvim/init.lua" "lua"
+    run apply .config/nvim -d=abc
+    assert_fails
+    assert_missing "$HOME/.config/nvim/init.lua"
+    assert_out "depth"
+}
+
+t_apply_recursive_deafault_depth() {
+    mkdots ".config/nvim/init.lua" "lua"
+    mkdots ".config/nvim/lua/plugins.lua" "plugins"
+    run apply .config/nvim -r
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+    assert_link_to "$HOME/.config/nvim/lua" "$DOTS/.config/nvim/lua"
+    assert_dir "$HOME/.config/nvim"
+}
+
+t_apply_recursive_depth_two() {
+    mkdots ".config/nvim/init.lua" "lua"
+    mkdots ".config/nvim/lua/plugins.lua" "plugins"
+    run apply .config/nvim -d=2
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+    assert_link_to "$HOME/.config/nvim/lua/plugins.lua" "$DOTS/.config/nvim/lua/plugins.lua"
+    assert_dir "$HOME/.config/nvim"
+    assert_dir "$HOME/.config/nvim/lua"
+}
+
 t_apply_argument_forms() {
     mkdots ".config/nvim/init.lua" "lua"
     local form
