@@ -1,49 +1,67 @@
 # TildLin
 
-Manage dotfiles, or actually any files inside $HOME directory by mowing them.
+Manage dotfiles—or any files under `$HOME`—by moving them into a mirror directory and replacing them with symlinks.
 
+> **Disclaimer:** This is a Bash learning project. Expect rough edges, breaking changes, or eventual abandonment.
 
-It's just my BASH learning project, so can have some issues and may be updated to sumpoint or be forbeedn. Be aware.
+## About
 
-## What is   `tildlin`
+**TildLin** comes from **tilde** (`~`, representing `$HOME`) and **link** (the symlinks it manages). It only operates on paths inside your home directory.
 
-`tildlin` maid from two words:
+## How It Works
 
-Tilde, as sumbol pointinh to users `home` directory.
-Link, which is tied how this script works.
+`tildlin` mirrors the relative structure of files from `$HOME` inside a **managed directory** (currently hardcoded for simplicity), then links them back:
 
-## How it works
+```text
+~/.config/nvim/init.lua  ──▶  <managed_dir>/.config/nvim/init.lua
+~/.backups/<timestamp>/  ──▶  optional backups created by `apply -b`
+```
 
-As name sujests, it works only inside users `$HOME`.
+Before:
 
-`tildlin` stores all files inside separate directory, whisch is mirrors `home` by structure.
-And creates symbolic lincs to soesponding locations inside users `home`.
+```text
+~/.bashrc
+~/.config/kitty/kitty.conf
+```
 
-All moved original are stored inside separate `managed directory`, which location curretly hardcoded to keep things simple.
+After:
 
-## Waht it can
+```text
+~/.bashrc
+    -> ~/.local/share/tildlin/dotfiles/.bashrc
 
-In its basis, it can only:
-- move files to managed directory
-- palace symlinks where original was or supposed to be
-- repklaece symlink back to original
-- remove only symlinks which poins to coresponding location internaly
-- clone git repositories
-- pull changes from git repository
+~/.config/kitty/kitty.conf
+    -> ~/.local/share/tildlin/dotfiles/.config/kitty/kitty.conf
+```
 
-It can `adopt` original files or directories as input, move it to its management directory mirorring exact relative location to `$HOME` there and placa sumlink where original was pointing to the new location.
+### Storage locations
 
-It also possible to `restore` symlink back to original, in that case original will be mowed from managed directory.
+TildLin uses the following fixed locations:
 
-If mangent directory have file or directory that yet not exist inside home, user can just `apply` that object and link will automatially plased to exact source they pointed. If source do not exist, script wil throw an error and not place dangling symlink.
+| Purpose | Location |
+|---|---|
+| Managed files | ~/.local/share/tildlin/dotfiles |
+| Backups | ~/.local/share/tildlin/dotfiles_backup |
 
-Even possible to `remove` symlink without moving original to the home. Usewfull if you want just get rid of that config file on machine but not to move out fron the repo.
+The storage and backup locations are currently hardcoded. Custom storage paths are not supported.
 
-Weary basic git functionality. Only `clone`, `pull` and `push` are available, without arguments to keep things simple.
+## Features
+
+Core features:
+- Move files and directories into managed storage
+- Create symbolic links at their corresponding locations in HOME
+- Restore managed objects to their original locations
+- Safely remove symbolic links pointing to their expected managed objects
+- Clone a Git repository directly into managed storage
+- Pull and push changes through Git
+
+ **NOTE:** git interaction is intentionally limited. For advanced Git operations use Git directly inside the managed directory.
 
 ## Usage
 
-### Adopt file or directory to manage
+### Adopt file or directory to manage it
+
+`adopt` preserves the object's path relative to $HOME, moves the original into the managed directory, and replaces it with a symbolic link.
 
 ```bash
 tildlin adopt ~/path/to/file
@@ -51,44 +69,136 @@ tildlin adopt ~/path/to/file
 
 You can point to any amount of files or directories to be adopted.
 Accepted only those that located inside your `~` (`$HOME`) directory.
+It will not overwrite existing managed destinations.
+Existing symbolic links are moved without resolving their targets.
+
+#### Examples
+
+```bash
+tildlin adopt ~/.bashrc
+tildlin adopt ~/.config/kitty
+tildlin adopt ~/.config/nvim/*.lua
+tildlin adopt ~/.bashrc ~/.vimrc ~/.config/kitty
+```
 
 ### Restore symlink back to original
 
-If you `adopt`ed some file, and than desided you dot to manage it anymoreb ut have original in place, you can restore it.
+Use `restore` when you want to stop managing an object while keeping it at its original location.
 
 ```bash
 tildlin restore ~/path/to/file
 ```
 
-It will look if pointed link leads to expected target inside managed directory and move that target on plave where link was. Link will be automatically removed.
+It will look if pointed link leads to expected target inside managed directory and move that target on place where link was. Link will be automatically removed.
 
-If target dont exist, you will only get error mesage saing it.
+If the managed target does not exist, TildLin reports an error and leaves the symbolic link untouched.
+
+#### Examples
+
+```bash
+tildlin restore ~/.bashrc
+tildlin restore ~/.config/kitty
+tildlin restore ~/.bashrc ~/.vimrc
+```
 
 ### Apply managed files on another machine
 
-When you want to get those already stored files and moved inside amanaged directory to the new machie.
+`apply` creates symbolic links in `$HOME` for objects **already stored** in the managed directory.
 
-```bash
-tildlin apply path/to/file
-```
+While `adopt` moves existing objects into managed storage, `apply` makes already-managed objects available at their corresponding locations in `$HOME`.
 
-It will find that file (or directory) inside managed directory and place symlink inside corecponding location in `$HOME` pointing to it.
+It supports creation of symbolic links per object or all object inside directory recursively.
+Depth, how deep recursion can be extended beyond prompted directory, but also its sub-directories.
 
 If there already file exist, by default `tildlin` will not touch it and notify about.
-
 But there option `-b` or `--backup` to automatially create backup of that file.
-
 All backups are stored inside separate directory and sorted by time it was created.
+
+#### Options
+
+| Option | Suggested description |
+| `-b`, `--backup`  |  Back up conflicting HOME objects before replacing them with symbolic links |
+| `-r`, -`-recursive` | Apply directory contents recursively using the default depth of 1 |
+| `-d=N`, `--depth=N` | Set recursion depth; 0 means unlimited |
+
+#### Examples
+
+Create one symbolic link for the entire directory
+Command:
+```bash
+tildlin apply .config/nvim
+```
+Result:
+```text
+~/.config/nvim
+    -> managed/.config/nvim
+```
+
+Create individual links for immediate content of the directory
+Command:
+```bash
+tildlin apply -r .config/nvim
+```
+Result:
+```text
+~/.config/nvim/init.lua
+    -> managed/.config/nvim/init.lua
+
+~/.config/nvim/lua
+    -> managed/.config/nvim/lua
+```
+
+Expand **two** levels before linking directories as whole objects
+```bash
+tildlin apply --depth=2 .config/nvim
+```
+
+Recursively link all non-directory objects **on all depths**
+```bash
+tildlin apply --depth=0 .config/nvim
+```
+
+Perform automatic backup
+```bash
+tildlin apply -b .config/nvim
+```
 
 ### Reove managed synlinks
 
-If you want to remove managed symlinks, but be sure only ones managed with `tildlin`, you can use argument `rm`. It will not remove nothing else exept symlinks pointing to their coresponding location inside managed directory.
+To safely remove managed symbolic link use command `rm` or `remove`. It will not remove nothing else except symbolic links pointing to their corresponding location inside managed directory.
 
+#### Options
+
+| Option | Description|
+| --- | ---|
+| `-r`, `--recursive` | Search sub directories for managed symbolic links |
+| `-p`, `--prune` | Remove empty parent directories within the specified directory |
+
+#### Examples
+
+Remove symbolic link
 ```bash
-tildlin rm ~/path/to/file
+tildlin rm ~/.bashrc
+tildlin remove ~/.bashrc
 ```
 
+Search only inside immediate directory
+```bash
+tildlin rm ~/.config
+```
+
+Search recursively
+```bash
+tildlin rm -r ~/.config
+```
+
+Remove matching links and attempt to prune empty directories after them within the specified directory.
+
+
+
 ### Clone repository
+
+`clone` clones git repository to the managed location directly.
 
 ```bash
 tildlin clone <URL>
@@ -96,7 +206,18 @@ tildlin clone <URL>
 
 No extra git arguments accepted. It only clones git repository to the managed directory.
 
+#### Workflow example
+
+`clone` and `apply` after it.
+
+```bash
+tildlin clone <repository-url>
+tildlin apply .config/nvim
+```
+
 ### Pull
+
+`pull` fetches all remotes and then performs a fast-forward-only pull. New files are not automatically applied to `$HOME`.
 
 ```bash
 tildlin pull
@@ -104,23 +225,34 @@ tildlin pull
 
 Also no arguments accepted. If fast forward not available, you'll get notified with usual git error.
 
+#### Workflow example
+
+Do update existing files and download new, perform `pull`. It there **new files**, perform `apply` to ally then. Already applied ones will be updated automatically if `--fast-forward` is possible. If not you will need to resolve it manually.
+
+```bash
+tildlin pull
+tildlin apply .config/new-app
+```
+
 ### Push
+
+Currently, push uploads already committed changes. It does not run git add or git commit.
 
 ```bash
 tilding push
 ```
 
-Same as with `pull`. 
+Also no arguments accepted.
 
-## Parameters
+## Commands
 
-| name | description | options |
+| name | description |
 | --- |--- | ---|
-| `adopt` | Take as input original file at original location, amoves to management directory replication relative path to `$HOME` and puts symlink on place of the original |    |
-| `restore` | Restores original files on place of the symlinks pointing to corecponding location |   |
-| `apply` | Places symlinks  at coresponding locations pointing to the manged files taken as input | `-b` `--backup` - if inside `$HOME` directory target already exist, it wll create backup of it instead of skipping |
-| `rm` | Removes only symlinks at `$HOME` pointind to coresponding file inside managed directory. If target is a directory, will remove links inside it |   |
-| `clone` | Clones git repository. Can only take one URL without any arguments. Automatically clones inside managed directory. |   |
-| `pull` | Performs `git pull --ff-only` in managed directory. No arguments are accepted. |   |
-| `push` | Performs `git push` for managed directory. No arguments are accepted. require to git repository and remote to be setup |    |
-| `remote` | Setups git remote URL. |    |
+| `adopt` | Move HOME objects into managed storage and replace them with symlinks |
+| `restore` | Restore managed objects to their original HOME locations |
+| `apply` | Create HOME symlinks for managed objects |
+| `remove`, `rm` | Remove matching managed symlinks without deleting their targets |
+| `clone` | Clone a repository into managed storage |
+| `pull` | Fetch remotes and pull fast-forward changes |
+| `push` | Push committed repository changes |
+| `help` |  Display general or command-specific usage |

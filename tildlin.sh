@@ -962,6 +962,8 @@ dotpush(){
 
 }
 
+# TODO: automated `git add` and `git commit` before push or separete `commit`function
+
 # usage and help messages
 # Print general or command-specific usage
 usage(){
@@ -1077,7 +1079,7 @@ EOF
             ;;
         "")
             cat <<'EOF'
-tildlin - manage dotfiles using symlinks
+tildlin - manage dotfiles using symlinks within HOME
 
 Usage:
   tildlin <command> [options] [arguments]
