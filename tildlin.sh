@@ -314,6 +314,7 @@ apply(){
     local backed_up
     local recursive
     local depth
+    local default_depth
     local file
     local is_empty
 
@@ -324,6 +325,7 @@ apply(){
     perform_backup=false
     backed_up=false
     recursive=false
+    default_depth=1
 
     # Check if argument specified
     if [[ $# -lt 1 ]] ; then
@@ -350,15 +352,22 @@ apply(){
                 ;;
             -r|--recursive)
                 recursive=true
-                depth=1
                 ;;
             -d=*|--depth=*)
                 depth=${1#*=}
                 if ! [[ "$depth" =~ ^[0-9]+$ ]]; then
-                    echo "Error: '$1': Only numeric values of depth are asseptible."
+                    error "'$1': Only numeric values of depth are acceptable."
                     return 1
                 fi
                 recursive=true
+                ;;
+            -d|--depth)
+                error "Unsupported option usage of '$1'"
+                error "Usage:"
+                error "-d=N or --depth=N"
+                error "Where 'N' is max depth up to which go inside directories before applying them"
+                error "--depth=0 means unlimited"
+                return 1
                 ;;
             -*)
                 error "Unsupported option '$1'"
@@ -401,12 +410,29 @@ apply(){
         dots_path="$dots_dir/$arg"
         in_home="$HOME/$arg"
 
+        # Skip unacceptable input files
+        # check if file exist inside DOTFIES, dangling symlinks are acceptable
+        if [[ ! -e "$dots_path" && ! -L "$dots_path" ]]; then
+            error "'$arg' not managed by 'tildlin'"
+            (( error_counter += 1 ))
+            continue
+        # check if there already link in HOME pointing to corresponding dotfiles location
+        elif [[ -L "$in_home" && "$(readlink "$in_home")" == "$dots_path" ]]; then
+            echo "'$arg' is already applied"
+            continue
+        # reject files inside already applied directory
+        elif [[ -e "$in_home" && "$(realpath "$in_home")" == "$(realpath "$dots_path")" ]]; then
+            error "'$arg' is inside applied directory"
+            (( error_counter += 1 ))
+            continue
+        fi
+
         # get files inside directory if --recursive set
-        if [[ "$recursive" == true && -d "$dots_path" ]]; then
+        if [[ "$recursive" == true && (-d "$dots_path" && ! -L "$dots_path") ]]; then
             while IFS= read -r -d '' file; do
                 file_args+=("${file#"$dots_dir/"}")
                 is_empty=false
-            done < <(expand_dir "$dots_path" "$depth")
+            done < <(expand_dir "$dots_path" "${depth:-$default_depth}")
             if [[ "$is_empty" == true ]]; then
                 error "Nothing to apply in: $arg"
                 (( error_counter += 1 ))
@@ -422,20 +448,6 @@ apply(){
     for arg in "${file_args[@]}"; do
 
         backed_up=false
-
-        # $arg cleanup from $HOME in prompt and in relative location
-        # remove $HOME from $arg
-        if [[ "$arg" == "$HOME"/* ]]; then
-            arg="${arg#"$HOME/"}"
-        fi
-
-        # reject ".", ".." and ""
-        if [[ "$arg" == "." || "$arg" == ".." || "$arg" == "" || "$arg" == ../* || "$arg" == */../* || "$arg" == */.. ]]; then
-            error "Unacceptable path: $arg"
-            (( error_counter += 1 ))
-            continue
-        fi
-
         dots_path="$dots_dir/$arg"
         in_home="$HOME/$arg"
 

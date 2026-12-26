@@ -92,6 +92,21 @@ make_remote() {
     git -C "$SEED" push -q origin main
 }
 
+# A three-level tree used by several tests
+#   .config/nvim/init.lua
+#   .config/nvim/lua/plugins.lua
+#   .config/nvim/lua/deep/x.lua
+mk_nvim_tree() {
+    mkdots ".config/nvim/init.lua" "init"
+    mkdots ".config/nvim/lua/plugins.lua" "plugins"
+    mkdots ".config/nvim/lua/deep/x.lua" "x"
+}
+
+# No symlinks at all anywhere in HOME (nothing was applied)
+assert_no_links() {
+    [[ -z "$(find "$HOME" -type l -print -quit)" ]] || fail "no symlinks should exist in HOME, found: $(find "$HOME" -type l | head -n3 | tr '\n' ' ')"
+}
+
 #####
 # CLI basics
 #####
@@ -287,6 +302,37 @@ t_apply_directory_recursively() {
     assert_dir "$HOME/.config/nvim"
 }
 
+t_apply_empty_directory_recursively() {
+    mkdir -p "$DOTS/.config/nvim" "lua"
+    run apply .config/nvim -r
+    assert_fails
+    assert_missing "$HOME/.config/nvim"
+    assert_out "Nothing"
+}
+
+t_apply_directory_recursively_with_already_applied_file() {
+    mkdots ".config/nvim/init.lua" "lua"
+    run apply .config/nvim -r; assert_ok
+    run apply .config/nvim -r
+    assert_ok
+    assert_out "already applied"
+}
+
+t_apply_already_applied_directory_recursively() {
+    mkdots ".config/nvim/init.lua" "lua"
+    run apply .config/nvim; assert_ok
+    run apply .config/nvim -r
+    assert_ok
+    assert_out "already applied"
+}
+
+t_apply_file_recursively() {
+    mkdots ".config/nvim/init.lua" "lua"
+    run apply .config/nvim/init.lua -r
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+}
+
 t_apply_depth_invalid_value() {
     mkdots ".config/nvim/init.lua" "lua"
     run apply .config/nvim -d=abc
@@ -296,7 +342,7 @@ t_apply_depth_invalid_value() {
 }
 
 t_apply_recursive_deafault_depth() {
-    mkdots ".config/nvim/init.lua" "lua"
+    mkdots ".config/nvim/init.lua"
     mkdots ".config/nvim/lua/plugins.lua" "plugins"
     run apply .config/nvim -r
     assert_ok
@@ -315,6 +361,363 @@ t_apply_recursive_depth_two() {
     assert_dir "$HOME/.config/nvim"
     assert_dir "$HOME/.config/nvim/lua"
 }
+
+t_apply_recursive_depth_order_dependense_2_to_1() {
+    mkdots ".config/nvim/init.lua" "lua"
+    mkdots ".config/nvim/lua/plugins.lua" "plugins"
+    run apply .config/nvim -d=2 -r
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+    assert_link_to "$HOME/.config/nvim/lua/plugins.lua" "$DOTS/.config/nvim/lua/plugins.lua"
+    assert_dir "$HOME/.config/nvim"
+    assert_dir "$HOME/.config/nvim/lua"
+}
+
+t_apply_recursive_unlimited_depth() {
+    mk_nvim_tree
+    run apply .config/nvim -d=0
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+    assert_link_to "$HOME/.config/nvim/lua/plugins.lua" "$DOTS/.config/nvim/lua/plugins.lua"
+    assert_link_to "$HOME/.config/nvim/lua/deep/x.lua" "$DOTS/.config/nvim/lua/deep/x.lua"
+    assert_dir "$HOME/.config/nvim"
+    assert_dir "$HOME/.config/nvim/lua"
+    assert_dir "$HOME/.config/nvim/lua/deep"
+}
+
+t_apply_recursive_depth_one_same_as_default() {
+    mk_nvim_tree
+    run apply .config/nvim -d=1
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+    assert_link_to "$HOME/.config/nvim/lua" "$DOTS/.config/nvim/lua"
+    assert_dir "$HOME/.config/nvim"
+}
+
+t_apply_recursive_depth_two_links_cutoff_directory() {
+    mk_nvim_tree
+    run apply .config/nvim -d=2
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/lua/deep" "$DOTS/.config/nvim/lua/deep"
+    assert_dir "$HOME/.config/nvim/lua"
+    assert_regular "$HOME/.config/nvim/lua/deep/x.lua"   # reachable through the linked directory
+}
+
+t_apply_recursive_depth_deeper_than_tree() {
+    mk_nvim_tree
+    run apply .config/nvim -d=9
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+    assert_link_to "$HOME/.config/nvim/lua/plugins.lua" "$DOTS/.config/nvim/lua/plugins.lua"
+    assert_link_to "$HOME/.config/nvim/lua/deep/x.lua" "$DOTS/.config/nvim/lua/deep/x.lua"
+    assert_dir "$HOME/.config/nvim/lua/deep"
+}
+
+t_apply_recursive_option_order_r_then_d() {
+    mk_nvim_tree
+    run apply -r -d=2 .config/nvim
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/lua/plugins.lua" "$DOTS/.config/nvim/lua/plugins.lua"
+    assert_dir "$HOME/.config/nvim/lua"
+}
+
+t_apply_long_option_recursive() {
+    mk_nvim_tree
+    run apply --recursive .config/nvim
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/lua" "$DOTS/.config/nvim/lua"
+    assert_dir "$HOME/.config/nvim"
+}
+
+t_apply_long_option_depth() {
+    mk_nvim_tree
+    run apply --depth=2 .config/nvim
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/lua/plugins.lua" "$DOTS/.config/nvim/lua/plugins.lua"
+    assert_dir "$HOME/.config/nvim/lua"
+}
+
+# --- invalid input -------------------------------------------------------
+
+t_apply_depth_rejects_bad_values() {
+    mkdots ".config/nvim/init.lua" "lua"
+    local v
+    for v in "-d=" "-d=-1" "-d=1.5" "-d=2x" "--depth=" "--depth=abc"; do
+        run apply .config/nvim "$v"
+        assert_fails
+        assert_out "depth"
+    done
+    assert_no_links
+}
+
+t_apply_depth_without_value_fails() {
+    mkdots ".config/nvim/init.lua" "lua"
+    run apply .config/nvim -d
+    assert_fails
+    assert_no_links
+}
+
+t_apply_recursive_without_files_fails() {
+    run apply -r
+    assert_fails
+    assert_out "No files"
+}
+
+t_apply_recursive_not_managed() {
+    run apply -r nothing-here
+    assert_fails
+    assert_out "not managed"
+}
+
+t_apply_recursive_rejects_dotdot() {
+    mkdots "f" "x"
+    run apply -r ..
+    assert_fails
+    run apply -r ../x
+    assert_fails
+    run apply -r .config/../..
+    assert_fails
+    run apply -r .
+    assert_fails
+    assert_no_links
+}
+
+# --- argument forms ------------------------------------------------------
+
+t_apply_recursive_trailing_slash() {
+    mk_nvim_tree
+    run apply -r .config/nvim/
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+    assert_dir "$HOME/.config/nvim"
+}
+
+t_apply_recursive_absolute_path() {
+    mk_nvim_tree
+    cd /tmp || exit 2
+    run apply -r "$HOME/.config/nvim"
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+    assert_dir "$HOME/.config/nvim"
+}
+
+t_apply_recursive_mixed_arguments() {
+    mkdots ".config/nvim/init.lua" "i"
+    mkdots ".bashrc" "b"
+    run apply -r .config/nvim .bashrc
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+    assert_link_to "$HOME/.bashrc" "$DOTS/.bashrc"
+}
+
+t_apply_recursive_names_with_spaces() {
+    mkdots ".config/my app/my file.conf" "x"
+    mkdots ".config/my app/sub dir/other file" "y"
+    run apply -r ".config/my app" -d=0
+    assert_ok
+    assert_link_to "$HOME/.config/my app/my file.conf" "$DOTS/.config/my app/my file.conf"
+    assert_link_to "$HOME/.config/my app/sub dir/other file" "$DOTS/.config/my app/sub dir/other file"
+    assert_dir "$HOME/.config/my app/sub dir"
+}
+
+t_apply_recursive_name_with_newline() {
+    local odd=$'a\nb'
+    mkdots ".config/odd/$odd" "x"
+    run apply -r .config/odd
+    assert_ok
+    assert_link_to "$HOME/.config/odd/$odd" "$DOTS/.config/odd/$odd"
+}
+
+# --- what must be skipped or linked as a unit ---------------------------
+
+t_apply_recursive_skips_dot_git() {
+    mkdots ".config/tool/conf" "c"
+    mkdots ".config/tool/.git/HEAD" "ref"
+    run apply -r .config/tool
+    assert_ok
+    assert_link_to "$HOME/.config/tool/conf" "$DOTS/.config/tool/conf"
+    assert_missing "$HOME/.config/tool/.git"
+}
+
+t_apply_recursive_skips_dot_git_unlimited() {
+    mkdots ".config/tool/conf" "c"
+    mkdots ".config/tool/sub/.git/HEAD" "ref"
+    mkdots ".config/tool/sub/file" "f"
+    run apply -r .config/tool -d=0
+    assert_ok
+    assert_link_to "$HOME/.config/tool/sub/file" "$DOTS/.config/tool/sub/file"
+    assert_missing "$HOME/.config/tool/sub/.git"
+}
+
+t_apply_recursive_symlinked_dir_as_argument() {
+    # a symlink to a directory inside dots must be linked as it is, not expanded
+    mkdots "real/x" "x"
+    mkdir -p "$DOTS/.config"
+    ln -s "$DOTS/real" "$DOTS/.config/theme"
+    run apply -r .config/theme
+    assert_ok
+    assert_link_to "$HOME/.config/theme" "$DOTS/.config/theme"
+}
+
+t_apply_recursive_symlinked_dir_inside_directory() {
+    mkdots "real/x" "x"
+    mkdots ".config/app/a" "a"
+    ln -s "$DOTS/real" "$DOTS/.config/theme"
+    run apply -r .config -d=0
+    assert_ok
+    assert_link_to "$HOME/.config/theme" "$DOTS/.config/theme"
+    assert_link_to "$HOME/.config/app/a" "$DOTS/.config/app/a"
+    assert_dir "$HOME/.config/app"
+}
+
+t_apply_recursive_dangling_symlink_in_dots() {
+    mkdir -p "$DOTS"
+    ln -s /nonexistent/target "$DOTS/dangling"
+    run apply -r dangling
+    assert_ok
+    assert_link_to "$HOME/dangling" "$DOTS/dangling"
+}
+
+# --- empty directories ----------------------------------------------------
+
+t_apply_recursive_empty_directory() {
+    mkdir -p "$DOTS/.config/nvim"
+    run apply .config/nvim -r
+    assert_fails
+    assert_missing "$HOME/.config/nvim"
+    assert_out "Nothing"
+}
+
+t_apply_recursive_partial_failure_continues() {
+    mkdir -p "$DOTS/empty"
+    mkdots "good/f" "g"
+    run apply -r empty good
+    assert_fails
+    assert_out "Nothing to apply"
+    assert_link_to "$HOME/good/f" "$DOTS/good/f"
+}
+
+t_apply_recursive_empty_subdirectory_ignored() {
+    mkdots ".config/nvim/init.lua" "i"
+    mkdir -p "$DOTS/.config/nvim/emptydir"
+    run apply -r .config/nvim -d=2
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+    assert_missing "$HOME/.config/nvim/emptydir"
+}
+
+# --- conflicts and backups ------------------------------------------------
+
+t_apply_recursive_existing_file_without_backup() {
+    mkdots ".config/nvim/init.lua" "new"
+    mkdots ".config/nvim/other.lua" "o"
+    mkfile "$HOME/.config/nvim/init.lua" "mine"
+    run apply -r .config/nvim
+    assert_fails
+    assert_regular "$HOME/.config/nvim/init.lua"
+    assert_content "$HOME/.config/nvim/init.lua" "mine"
+    assert_link_to "$HOME/.config/nvim/other.lua" "$DOTS/.config/nvim/other.lua"
+}
+
+t_apply_recursive_with_backup() {
+    mkdots ".config/nvim/init.lua" "new"
+    mkdots ".config/nvim/other.lua" "o"
+    mkfile "$HOME/.config/nvim/init.lua" "mine"
+    run apply -r -b .config/nvim
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+    assert_link_to "$HOME/.config/nvim/other.lua" "$DOTS/.config/nvim/other.lua"
+    local bk
+    bk="$(find "$BK" -type f -path '*/.config/nvim/init.lua' | head -n1)"
+    if [[ -n "$bk" ]]; then
+        assert_content "$bk" "mine"
+    else
+        fail "backup of init.lua not found"
+    fi
+}
+
+t_apply_recursive_cutoff_dir_exists_in_home() {
+    # depth 1 wants to link "lua" as a unit, but HOME already has a real "lua" directory
+    mk_nvim_tree
+    mkfile "$HOME/.config/nvim/lua/mine.lua" "mine"
+    run apply -r .config/nvim
+    assert_fails
+    assert_dir "$HOME/.config/nvim/lua"
+    assert_content "$HOME/.config/nvim/lua/mine.lua" "mine"
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+}
+
+t_apply_recursive_cutoff_dir_exists_in_home_with_backup() {
+    mk_nvim_tree
+    mkfile "$HOME/.config/nvim/lua/mine.lua" "mine"
+    run apply -r -b .config/nvim
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/lua" "$DOTS/.config/nvim/lua"
+    local bk
+    bk="$(find "$BK" -type f -path '*/.config/nvim/lua/mine.lua' | head -n1)"
+    if [[ -n "$bk" ]]; then
+        assert_content "$bk" "mine"
+    else
+        fail "backup of the whole lua directory not found"
+    fi
+}
+
+# --- running it twice ------------------------------------------------------
+
+t_apply_recursive_twice_is_idempotent() {
+    mk_nvim_tree
+    run apply -r .config/nvim; assert_ok
+    run apply -r .config/nvim
+    assert_ok
+    assert_out "already applied"
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
+}
+
+t_apply_recursive_directory_already_a_link() {
+    # plain "apply dir" first, then "apply -r dir": nothing to do, nothing broken
+    mk_nvim_tree
+    run apply .config/nvim; assert_ok
+    run apply -r .config/nvim
+    assert_ok
+    assert_out "already applied"
+    assert_link_to "$HOME/.config/nvim" "$DOTS/.config/nvim"
+    assert_regular "$DOTS/.config/nvim/init.lua"
+}
+
+# --- interaction with the other commands ----------------------------------
+
+t_rm_removes_links_made_by_recursive_apply() {
+    mk_nvim_tree
+    run apply -r .config/nvim; assert_ok
+    run rm .config/nvim
+    assert_ok
+    assert_missing "$HOME/.config/nvim/init.lua"
+    assert_missing "$HOME/.config/nvim/lua"
+    assert_regular "$DOTS/.config/nvim/init.lua"
+}
+
+t_rm_recursive_removes_deep_links_made_by_recursive_apply() {
+    mk_nvim_tree
+    run apply -r .config/nvim -d=0; assert_ok
+    run rm -r .config/nvim
+    assert_ok
+    assert_missing "$HOME/.config/nvim/init.lua"
+    assert_missing "$HOME/.config/nvim/lua/plugins.lua"
+    assert_missing "$HOME/.config/nvim/lua/deep/x.lua"
+    assert_regular "$DOTS/.config/nvim/lua/deep/x.lua"
+}
+
+t_restore_file_linked_by_recursive_apply() {
+    mk_nvim_tree
+    run apply -r .config/nvim; assert_ok
+    run restore .config/nvim/init.lua
+    assert_ok
+    assert_regular "$HOME/.config/nvim/init.lua"
+    assert_content "$HOME/.config/nvim/init.lua" "init"
+    assert_missing "$DOTS/.config/nvim/init.lua"
+}
+
+# ------------
 
 t_apply_argument_forms() {
     mkdots ".config/nvim/init.lua" "lua"
