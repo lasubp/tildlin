@@ -58,6 +58,17 @@ expand_dir() {   # $1 = base directory in dots_dir, $2 = depth (0 = unlimited)
     fi
 }
 
+# dortm delete empty parent dir
+rm_empty_parent(){
+    local file
+    local parent
+    file="$1"
+    parent="$(dirname "$file")"
+
+    rmdir "$parent" 2>/dev/null || return 1
+
+}
+
 ##### =========================
 # End of helper functions
 #####
@@ -609,6 +620,9 @@ dotrm(){
     local link
     local find_output
     local opt
+    local prune_empty
+    local directories_pruned
+    local parent_dir
 
     # Check if argument specified
     if [[ $# -lt 1 ]] ; then
@@ -619,12 +633,17 @@ dotrm(){
     error_counter=0
     success_counter=0
     recursive=false
+    prune_empty=false
+    directories_pruned=0
 
     # Parse option for recursive
     for opt in "$@"; do
         case "$opt" in
             -r|--recursive )
                 recursive=true
+                ;;
+            -p|--prune)
+                prune_empty=true
                 ;;
             -*)
                 error "Unsupported option '$opt'"
@@ -768,6 +787,18 @@ dotrm(){
             if command rm -- "$link"; then
                 echo "'$link' removed successfully"
                 (( success_counter += 1 ))
+
+                # Delete empty parent directory of the file
+                # Only if prompted directory, its not $HOME and don't delete patent of that directory
+                if [[ "$prune_empty" == true && -d "$full_path" && ! -L "$full_path" ]]; then
+                    parent_dir="$(dirname "$link")"
+                    while [[ "$parent_dir" == "$full_path" || "$parent_dir" == "$full_path"/* ]]; do
+                        rmdir -- "$parent_dir" 2>/dev/null || break
+                        (( directories_pruned += 1 ))
+                        parent_dir="$(dirname "$parent_dir")"
+                    done
+                fi
+
             else
                 error "Unable to remove: $link"
                 (( error_counter += 1 ))
@@ -780,6 +811,9 @@ dotrm(){
     # Summary
     echo "Links removed: $success_counter"
     echo "Links can't be removed: $error_counter"
+    if [[ "$prune_empty" == true ]]; then
+        echo "Directories pruned: $directories_pruned"
+    fi
 
     if [[ "$error_counter" -gt 0 ]] ; then
         return 1

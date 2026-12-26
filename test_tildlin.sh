@@ -107,6 +107,24 @@ assert_no_links() {
     [[ -z "$(find "$HOME" -type l -print -quit)" ]] || fail "no symlinks should exist in HOME, found: $(find "$HOME" -type l | head -n3 | tr '\n' ' ')"
 }
 
+# Helper: the opposite of assert_out
+assert_not_out() {
+    [[ "$OUT" != *"$1"* ]] || fail "output should not contain '$1'. Output: $OUT"
+}
+
+# Helper: three-level tree, fully applied (real directories nvim, lua, deep; three links)
+#   .config/nvim/init.lua
+#   .config/nvim/lua/plugins.lua
+#   .config/nvim/lua/deep/x.lua
+mk_applied_nvim_tree() {
+    mkdots ".config/nvim/init.lua" "init"
+    mkdots ".config/nvim/lua/plugins.lua" "plugins"
+    mkdots ".config/nvim/lua/deep/x.lua" "x"
+    run apply .config/nvim -d=0
+    [[ $RC -eq 0 ]] || fail "setup: 'apply -d=0' failed: $OUT"
+}
+
+
 #####
 # CLI basics
 #####
@@ -917,6 +935,275 @@ t_rm_no_files_and_bad_option() {
     run rm;        assert_fails
     run rm -r;     assert_fails
     run rm -x f;   assert_fails
+}
+
+#####
+# rm -p / --prune   (paste this block before the "Runner" section)
+#####
+
+t_rm_prune_removes_links_and_leftover_directories() {
+    mk_applied_nvim_tree
+    run rm -r -p .config/nvim
+    assert_ok
+    assert_missing "$HOME/.config/nvim"
+    assert_dir "$HOME/.config"                       # the parent of the argument stays
+    assert_regular "$DOTS/.config/nvim/init.lua"     # managed files are untouched
+    assert_regular "$DOTS/.config/nvim/lua/deep/x.lua"
+}
+
+t_rm_prune_deep_chain_with_a_single_link() {
+    # only the deepest directory holds a link; every level above it must still go
+    mkdots ".config/nvim/a/b/c/f" "f"
+    run apply .config/nvim -d=0; assert_ok
+    run rm -r -p .config/nvim
+    assert_ok
+    assert_missing "$HOME/.config/nvim/a/b/c"
+    assert_missing "$HOME/.config/nvim/a/b"
+    assert_missing "$HOME/.config/nvim/a"
+    assert_missing "$HOME/.config/nvim"
+    assert_dir "$HOME/.config"
+}
+
+t_rm_prune_result_does_not_depend_on_removal_order() {
+    # many links on different levels, so the order in which find lists them varies
+    local i
+    for i in 1 2 3 4 5 6; do
+        mkdots ".config/app/l$i/f$i" "$i"
+        mkdots ".config/app/l$i/m$i/g$i" "$i"
+        mkdots ".config/app/top$i" "$i"
+    done
+    run apply .config/app -d=0; assert_ok
+    run rm -r -p .config/app
+    assert_ok
+    assert_missing "$HOME/.config/app"
+    assert_dir "$HOME/.config"
+}
+
+t_rm_prune_summary_counts_directories() {
+    mk_applied_nvim_tree
+    run rm -r -p .config/nvim
+    assert_ok
+    assert_out "Links removed: 3"
+    assert_out "Directories pruned: 3"
+}
+
+# --- what must be kept -----------------------------------------------------
+
+t_rm_prune_keeps_directories_with_user_files() {
+    mk_applied_nvim_tree
+    mkfile "$HOME/.config/nvim/lua/mine.txt" "mine"
+    run rm -r -p .config/nvim
+    assert_ok                                         # a directory that stays is not an error
+    assert_missing "$HOME/.config/nvim/init.lua"
+    assert_missing "$HOME/.config/nvim/lua/plugins.lua"
+    assert_missing "$HOME/.config/nvim/lua/deep"      # held only links: pruned
+    assert_regular "$HOME/.config/nvim/lua/mine.txt"
+    assert_content "$HOME/.config/nvim/lua/mine.txt" "mine"
+    assert_dir "$HOME/.config/nvim/lua"               # holds the user's file: stays
+    assert_dir "$HOME/.config/nvim"                   # holds lua: stays
+    assert_out "Directories pruned: 1"
+}
+
+t_rm_prune_keeps_directories_with_foreign_symlinks() {
+    mk_applied_nvim_tree
+    mkfile "$TEST_ROOT/other" "o"
+    ln -s "$TEST_ROOT/other" "$HOME/.config/nvim/lua/foreign"
+    run rm -r -p .config/nvim
+    assert_ok
+    assert_link_to "$HOME/.config/nvim/lua/foreign" "$TEST_ROOT/other"
+    assert_dir "$HOME/.config/nvim/lua"
+    assert_dir "$HOME/.config/nvim"
+    assert_missing "$HOME/.config/nvim/lua/deep"
+}
+
+t_rm_prune_leaves_preexisting_empty_directories() {
+    # an empty directory the user made on purpose is not ours to delete
+    mk_applied_nvim_tree
+    mkdir -p "$HOME/.config/nvim/swap"
+    mkdir -p "$HOME/.config/nvim/cache/inner"
+    run rm -r -p .config/nvim
+    assert_ok
+    assert_dir "$HOME/.config/nvim/swap"
+    assert_dir "$HOME/.config/nvim/cache/inner"
+    assert_dir "$HOME/.config/nvim"
+    assert_missing "$HOME/.config/nvim/lua"           # ours: held only links
+}
+
+t_rm_prune_mismatched_link_is_not_removed_and_keeps_directory() {
+    # a link into dotfiles, but not to its own counterpart: refused, so its directory stays
+    mk_applied_nvim_tree
+    mkdots "elsewhere" "e"
+    ln -s "$DOTS/elsewhere" "$HOME/.config/nvim/lua/odd"
+    run rm -r -p .config/nvim
+    assert_fails
+    assert_link_to "$HOME/.config/nvim/lua/odd" "$DOTS/elsewhere"
+    assert_dir "$HOME/.config/nvim/lua"
+    assert_dir "$HOME/.config/nvim"
+}
+
+t_rm_prune_directory_without_links_is_left_alone() {
+    mkdir -p "$HOME/empty"
+    run rm -p empty
+    assert_fails
+    assert_dir "$HOME/empty"
+}
+
+t_rm_prune_unrelated_directories_are_untouched() {
+    mk_applied_nvim_tree
+    mkdir -p "$HOME/.config/other/empty"
+    mkfile "$HOME/.config/keep/file" "k"
+    run rm -r -p .config/nvim
+    assert_ok
+    assert_dir "$HOME/.config/other/empty"
+    assert_regular "$HOME/.config/keep/file"
+}
+
+# --- boundary --------------------------------------------------------------
+
+t_rm_prune_never_removes_the_parent_of_the_argument() {
+    mkdots ".config/app/sub/f" "f"
+    run apply .config -d=0; assert_ok
+    run rm -r -p .config/app
+    assert_ok
+    assert_missing "$HOME/.config/app"
+    assert_dir "$HOME/.config"                        # now empty, still there
+    assert_dir "$HOME"
+}
+
+t_rm_prune_works_on_the_argument_directory_itself() {
+    # links directly inside the argument: the argument directory goes when it is left empty
+    mkdots ".config/nvim/init.lua" "i"
+    mkdots ".config/nvim/other.lua" "o"
+    run apply -r .config/nvim; assert_ok
+    run rm -p .config/nvim
+    assert_ok
+    assert_missing "$HOME/.config/nvim"
+    assert_dir "$HOME/.config"
+}
+
+# --- recursion interplay ---------------------------------------------------
+
+t_rm_prune_without_recursive_only_touches_the_top_level() {
+    mk_applied_nvim_tree
+    run rm -p .config/nvim
+    assert_ok
+    assert_missing "$HOME/.config/nvim/init.lua"                          # direct link: removed
+    assert_link_to "$HOME/.config/nvim/lua/plugins.lua" "$DOTS/.config/nvim/lua/plugins.lua"
+    assert_dir "$HOME/.config/nvim/lua/deep"
+    assert_dir "$HOME/.config/nvim"                   # still holds lua
+}
+
+t_rm_prune_without_recursive_removes_emptied_directory() {
+    mkdots ".config/nvim/init.lua" "i"
+    mkdots ".config/nvim/lua/p.lua" "p"
+    run apply .config/nvim -r; assert_ok              # depth 1: init.lua and the lua directory are links
+    run rm -p .config/nvim
+    assert_ok
+    assert_missing "$HOME/.config/nvim"
+    assert_regular "$DOTS/.config/nvim/lua/p.lua"
+}
+
+# --- symlink arguments: prune does nothing -----------------------------------
+
+t_rm_prune_ignored_for_directory_link_argument() {
+    mkdots ".config/nvim/init.lua" "i"
+    run apply .config/nvim; assert_ok                 # ~/.config/nvim is itself a link
+    run rm -p .config/nvim
+    assert_ok
+    assert_missing "$HOME/.config/nvim"
+    assert_dir "$HOME/.config"                        # empty now, but not ours to prune
+}
+
+t_rm_prune_ignored_for_directory_link_in_home() {
+    mkdots "bin/tool" "t"
+    run apply bin; assert_ok
+    run rm -p bin
+    assert_ok
+    assert_missing "$HOME/bin"
+    assert_dir "$HOME"
+}
+
+t_rm_prune_ignored_for_file_link_argument() {
+    mkdots ".config/nvim/init.lua" "i"
+    run apply .config/nvim/init.lua; assert_ok
+    run rm -p .config/nvim/init.lua
+    assert_ok
+    assert_missing "$HOME/.config/nvim/init.lua"
+    assert_dir "$HOME/.config/nvim"                   # empty now, but not pruned for a file argument
+}
+
+# --- without the option ----------------------------------------------------
+
+t_rm_without_prune_keeps_empty_directories_and_says_nothing() {
+    mk_applied_nvim_tree
+    run rm -r .config/nvim
+    assert_ok
+    assert_missing "$HOME/.config/nvim/init.lua"
+    assert_dir "$HOME/.config/nvim/lua/deep"
+    assert_dir "$HOME/.config/nvim/lua"
+    assert_not_out "pruned"
+}
+
+# --- argument forms --------------------------------------------------------
+
+t_rm_prune_long_options() {
+    mk_applied_nvim_tree
+    run rm --recursive --prune .config/nvim
+    assert_ok
+    assert_missing "$HOME/.config/nvim"
+}
+
+t_rm_prune_option_order() {
+    mk_applied_nvim_tree
+    run rm .config/nvim -p -r
+    assert_ok
+    assert_missing "$HOME/.config/nvim"
+}
+
+t_rm_prune_absolute_path_and_trailing_slash() {
+    mk_applied_nvim_tree
+    cd /tmp || exit 2
+    run rm -r -p "$HOME/.config/nvim/"
+    assert_ok
+    assert_missing "$HOME/.config/nvim"
+}
+
+t_rm_prune_multiple_arguments() {
+    mkdots ".config/a/sub/f" "a"
+    mkdots ".config/b/sub/f" "b"
+    run apply .config/a .config/b -d=0; assert_ok
+    run rm -r -p .config/a .config/b
+    assert_ok
+    assert_missing "$HOME/.config/a"
+    assert_missing "$HOME/.config/b"
+    assert_dir "$HOME/.config"
+}
+
+t_rm_prune_names_with_spaces() {
+    mkdots ".config/my app/sub dir/my file" "x"
+    run apply ".config/my app" -d=0; assert_ok
+    run rm -r -p ".config/my app"
+    assert_ok
+    assert_missing "$HOME/.config/my app"
+    assert_dir "$HOME/.config"
+}
+
+# --- links that cannot be classified as normal -------------------------------
+
+t_rm_prune_handles_dangling_links() {
+    mkdots ".config/nvim/lua/init.lua" "i"
+    run apply .config/nvim -d=0; assert_ok
+    rm -f "$DOTS/.config/nvim/lua/init.lua"           # the managed file disappears: the link dangles
+    run rm -r -p .config/nvim
+    assert_ok
+    assert_missing "$HOME/.config/nvim"
+}
+
+t_rm_prune_unsupported_option_still_rejected() {
+    mk_applied_nvim_tree
+    run rm -r -x .config/nvim
+    assert_fails
+    assert_link_to "$HOME/.config/nvim/init.lua" "$DOTS/.config/nvim/init.lua"
 }
 
 #####
