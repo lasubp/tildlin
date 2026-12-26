@@ -12,12 +12,6 @@
 
 set -e
 
-# Check if at least one argument exist
-if [[ $# -lt 1 ]] ; then
-    echo "tildlin [parameter] [filename]"
-    exit 1
-fi
-
 readonly dots_dir="$HOME/.local/share/tildlin/dotfiles"
 readonly dots_backup_dir="$HOME/.local/share/tildlin/dotfiles_backup"
 
@@ -86,6 +80,7 @@ adopt(){
     # Check if argument specified
     if [[ $# -lt 1 ]] ; then
         error "No files specified"
+        usage adopt >&2
         return 1
     fi
 
@@ -205,6 +200,7 @@ restore(){
         # Check if argument specified
     if [[ $# -lt 1 ]] ; then
         error "No files specified"
+        usage >&2
         return 1
     fi
 
@@ -341,6 +337,7 @@ apply(){
     # Check if argument specified
     if [[ $# -lt 1 ]] ; then
         error "No files specified"
+        usage apply >&2
         return 1
     fi
 
@@ -374,14 +371,12 @@ apply(){
                 ;;
             -d|--depth)
                 error "Unsupported option usage of '$1'"
-                error "Usage:"
-                error "-d=N or --depth=N"
-                error "Where 'N' is max depth up to which go inside directories before applying them"
-                error "--depth=0 means unlimited"
+                usahe apply >&2
                 return 1
                 ;;
             -*)
                 error "Unsupported option '$1'"
+                usage apply >&2
                 return 1
                 ;;
             * ) input_args+=("$1") ;;
@@ -392,6 +387,7 @@ apply(){
     # Check if argument specified
     if [[ "${#input_args[@]}" -eq 0 ]]; then
         error "No files specified"
+        usage apply >&2
         return 1
     fi
 
@@ -627,6 +623,7 @@ dotrm(){
     # Check if argument specified
     if [[ $# -lt 1 ]] ; then
         error "No files specified"
+        usage rm >&2
         return 1
     fi
 
@@ -647,6 +644,7 @@ dotrm(){
                 ;;
             -*)
                 error "Unsupported option '$opt'"
+                usage rm >&2
                 return 1
                 ;;
             * ) file_args+=("$opt") ;;
@@ -656,6 +654,7 @@ dotrm(){
     # Check if argument specified
     if [[ "${#file_args[@]}" -eq 0 ]]; then
         error "No files specified"
+        usage rm >&2
         return 1
     fi
 
@@ -834,12 +833,12 @@ dotclone(){
     # Check if url provided
     if [[ -z "$url" ]]; then
         error "Repository not provided"
-        echo "Usage: tildlin clone <git-repo-url>"
+        usage clone >&2
         return 1
     # Check if there exactly one parameter
     elif [[ "$#" -ne 1 ]]; then
         error "Exactly one parameter accepted"
-        echo "Usage: tildlin clone <git-repo-url>"
+        usage clone >&2
         return 1
     # Check if Git installed
     elif ! command -v git >/dev/null; then
@@ -889,6 +888,7 @@ dotpull(){
     # Don't accept any arguments
     if [[ "$#" -ne 0 ]]; then
         error "Too many arguments"
+        usage pull >&2
         return 1
     # Check if Git installed
     elif ! command -v git >/dev/null; then
@@ -932,6 +932,7 @@ dotpush(){
     # Don't accept any arguments
     if [[ "$#" -ne 0 ]]; then
         error "Too many arguments"
+        usage push >&2
         return 1
     # Check if Git installed
     elif ! command -v git >/dev/null; then
@@ -961,10 +962,172 @@ dotpush(){
 
 }
 
+# usage and help messages
+# Print general or command-specific usage
+usage(){
+    case "${1:-}" in
+        adopt)
+            cat <<'EOF'
+Usage: tildlin adopt <path>...
+
+Move files or directories from HOME into the managed dotfiles
+directory and create symlinks at their original locations.
+
+Existing managed destinations are never overwritten.
+
+Examples:
+  tildlin adopt ~/.bashrc
+  tildlin adopt ~/.config/nvim
+  tildlin adopt ~/.config/nvim/*.lua
+EOF
+            ;;
+        restore)
+            cat <<'EOF'
+Usage: tildlin restore <path>...
+
+Replace managed symlinks in HOME with their original files or
+directories and remove those objects from the managed directory.
+
+Only symlinks pointing to their expected managed locations are accepted.
+
+Examples:
+  tildlin restore ~/.bashrc
+  tildlin restore ~/.config/nvim
+EOF
+            ;;
+        apply)
+            cat <<'EOF'
+Usage: tildlin apply [options] <path>...
+
+Create symlinks in HOME for objects stored in the managed directory.
+Paths may be relative to HOME or absolute paths inside HOME.
+
+Options:
+  -b, --backup       Back up conflicting objects before replacing them
+  -r, --recursive    Apply directory contents recursively
+  -d=N, --depth=N    Set recursion depth; 0 means unlimited
+
+Recursion defaults to depth 1 when -r is used without --depth.
+Directories at the depth limit are linked as whole directories.
+Existing destinations are skipped unless --backup is enabled.
+
+Examples:
+  tildlin apply .bashrc
+  tildlin apply .config/nvim
+  tildlin apply -r .config/nvim
+  tildlin apply --depth=2 .config
+  tildlin apply --backup .config/kitty/kitty.conf
+EOF
+            ;;
+        rm|remove)
+            cat <<'EOF'
+Usage: tildlin rm [options] <path>...
+       tildlin remove [options] <path>...
+
+Remove symlinks pointing to their expected managed dotfiles.
+Managed files and directories themselves are not deleted.
+
+When a directory is provided, only matching symlinks are removed.
+
+Options:
+  -r, --recursive    Search subdirectories recursively
+  -p, --prune        Remove empty parent directories within the
+                     specified directory after removing links
+
+Examples:
+  tildlin rm ~/.bashrc
+  tildlin rm ~/.config
+  tildlin rm -r ~/.config
+  tildlin rm -r -p ~/.config/nvim
+EOF
+            ;;
+        clone)
+            cat <<'EOF'
+Usage: tildlin clone <git-repo-url>
+
+Clone a Git repository into the managed dotfiles directory.
+
+The destination must not already contain unrelated files.
+
+Examples:
+  tildlin clone https://example.com/user/dotfiles.git
+  tildlin clone git@example.com:user/dotfiles.git
+EOF
+            ;;
+        pull)
+            cat <<'EOF'
+Usage: tildlin pull
+
+Fetch all Git remotes and update the managed dotfiles repository
+using a fast-forward-only pull.
+
+This command accepts no additional arguments.
+EOF
+            ;;
+        push)
+            cat <<'EOF'
+Usage: tildlin push
+
+Push committed changes from the managed dotfiles repository to
+its configured Git remote.
+
+This command does not stage or commit changes and accepts no
+additional arguments.
+EOF
+            ;;
+        "")
+            cat <<'EOF'
+tildlin - manage dotfiles using symlinks
+
+Usage:
+  tildlin <command> [options] [arguments]
+  tildlin help [command]
+  tildlin -h
+  tildlin --help
+
+Commands:
+  adopt       Move HOME files into managed storage and link them
+  restore     Restore managed symlinks to regular files/directories
+  apply       Create symlinks for managed dotfiles in HOME
+  rm, remove  Remove managed symlinks from HOME
+  clone       Clone a dotfiles Git repository into managed storage
+  pull        Update the managed Git repository
+  push        Push committed changes to the Git remote
+  help        Show general or command-specific help
+
+Managed directory:
+  ~/.local/share/tildlin/dotfiles
+
+Backup directory:
+  ~/.local/share/tildlin/dotfiles_backup
+
+Examples:
+  tildlin adopt ~/.bashrc
+  tildlin apply .bashrc
+  tildlin apply -r .config/nvim
+  tildlin rm -r -p ~/.config/nvim
+  tildlin help apply
+
+Run 'tildlin help <command>' for detailed command usage.
+EOF
+            ;;
+        *)
+            error "Unknown command: '$1'"
+            printf "Run 'tildlin help' to see available commands.\n" >&2
+            return 1
+            ;;
+    esac
+}
 
 # Make sure $HOME is set
 if [[ -z "$HOME" ]]; then
     error "HOME is not set. Unable to run outside HOME."
+    exit 1
+fi
+
+# Check if at least one argument exist
+if [[ $# -lt 1 ]] ; then
+    usage >&2
     exit 1
 fi
 
@@ -998,7 +1161,19 @@ case "$1" in
         shift
         dotpush "$@" || exit $?
         ;;
+    help|-h|--help)
+        shift
+
+        if [[ $# -gt 1 ]]; then
+            error "Too many arguments for help"
+            usage >&2
+            exit 1
+        fi
+
+        usage "${1:-}" || exit $?
+        ;;
     *)
-        error "Not supported parameter '$1'"
+        error "Not supported command '$1'"
+        printf "Run 'tildlin help' to see available commands.\n" >&2
         exit 1
 esac
