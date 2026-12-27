@@ -928,9 +928,12 @@ dotpull(){
 # Weary basic and limited functionality, but it always works with $dots_dir only
 # If user want more, they always can go and do whatever they want by hand
 dotpush(){
+    local commit_msg
+    local unpushed
 
+    # --- Argument verification ---
     # Don't accept any arguments
-    if [[ "$#" -ne 0 ]]; then
+    if [[ "$#" -gt 1 ]]; then
         error "Too many arguments"
         usage push >&2
         return 1
@@ -943,26 +946,37 @@ dotpush(){
         error "Destination directory do not exist"
         echo "Use 'tildlin clone <URL>' to clone git repository"
         return 1
-    fi
-
-    if is_git_repo; then
-        # Push
-        if command git -C "$dots_dir" push; then
-            echo ""
-            echo "Success: Repository uploaded."
-            return 0
-        else
-            error "Unable to push"
-            return 1
-        fi
-    else
+    # Check if its a git repository
+    elif ! is_git_repo; then
         error "Not a Git repository: $dots_dir"
         return 1
     fi
 
+    # --- Git operations ---
+    commit_msg="${1:-TildLin auto-commit $(date '+%Y-%m-%d %H:%M:%S')}"
+
+    # Stage all changes
+    git -C "$dots_dir" add -A
+    if ! git -C "$dots_dir" diff --cached --quiet; then
+        git -C "$dots_dir" commit -m "$commit_msg" || return 1
+    else
+        echo "No new changes to commit."
+    fi
+
+    # Check if local branch is ahead of upstream (unpushed commits exist)
+    if ! unpushed="$(git -C "$dots_dir" rev-list --count "@{u}..HEAD" 2>/dev/null)"; then
+        # Fallback if the local branch has no upstream tracking branch configured yet
+        echo "Warning: No upstream configured; attempting push..."
+        git -C "$dots_dir" push || return 1
+    elif [[ "$unpushed" -gt 0 ]]; then
+        echo "Pushing $unpushed unpushed commit(s)..."
+        git -C "$dots_dir" push || return 1
+    else
+        echo "Everything is already up to date with remote."
+    fi
 }
 
-# TODO: automated `git add` and `git commit` before push or separete `commit`function
+# TODO: automated `git add` and `git commit` before push or separete `commit`functionh
 
 # usage and help messages
 # Print general or command-specific usage
