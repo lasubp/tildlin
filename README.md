@@ -57,15 +57,31 @@ Core features:
 
  **NOTE:** git interaction is intentionally limited. For advanced Git operations use Git directly inside the managed directory.
 
+## Commands
+
+| name | description |
+| --- |--- |
+| [`adopt`](#adopt-file-or-directory-to-manage-it) | Move HOME objects into managed storage and replace them with symlinks |
+| [`restore`](#restore-symlink-back-to-original) | Restore managed objects to their original HOME locations |
+| [`apply`](#apply-managed-files-on-another-machine) | Create HOME symlinks for managed objects |
+| [`remove`, `rm`](#remove-managed-synlinks) | Remove matching managed symlinks without deleting their targets |
+| [`clone`](#clone-repository) | Clone a repository into managed storage |
+| [`pull`](#pull-update) | Fetch remotes and pull fast-forward changes |
+| [`push`](#push-changes-to-remote-with-auto-add-and-commit) | Push committed repository changes |
+| [`git`](#git-integration-for-convenience) | Use all git functionality directly inside managed storage |
+| `help` |  Display general or command-specific usage |
+
+For more information about each command look in [usage](#usage) section.
+
 ## Usage
 
 ### Adopt file or directory to manage it
 
-`adopt` preserves the object's path relative to $HOME, moves the original into the managed directory, and replaces it with a symbolic link.
-
 ```bash
-tildlin adopt ~/path/to/file
+tildlin adopt <path>...
 ```
+
+`adopt` preserves the object's path relative to $HOME, moves the original into the managed directory, and replaces it with a symbolic link.
 
 You can point to any amount of files or directories to be adopted.
 Accepted only those that located inside your `~` (`$HOME`) directory.
@@ -82,6 +98,10 @@ tildlin adopt ~/.bashrc ~/.vimrc ~/.config/kitty
 ```
 
 ### Restore symlink back to original
+
+```bash
+tildlin restore <path>...
+```
 
 Use `restore` when you want to stop managing an object while keeping it at its original location.
 
@@ -102,6 +122,10 @@ tildlin restore ~/.bashrc ~/.vimrc
 ```
 
 ### Apply managed files on another machine
+
+```bash
+tildlin apply [options] <path>...
+```
 
 `apply` creates symbolic links in `$HOME` for objects **already stored** in the managed directory.
 
@@ -163,7 +187,15 @@ Perform automatic backup
 tildlin apply -b .config/nvim
 ```
 
-### Reove managed synlinks
+### Remove managed synlinks
+
+```bash
+tildlin rm [options] <path>...
+```
+
+```bash
+tildlin remove [options] <path>...
+```
 
 To safely remove managed symbolic link use command `rm` or `remove`. It will not remove nothing else except symbolic links pointing to their corresponding location inside managed directory.
 
@@ -198,6 +230,10 @@ Remove matching links and attempt to prune empty directories after them within t
 
 ### Clone repository
 
+```bash
+clone <git-repo-url>
+```
+
 `clone` clones git repository to the managed location directly.
 
 ```bash
@@ -215,7 +251,11 @@ tildlin clone <repository-url>
 tildlin apply .config/nvim
 ```
 
-### Pull
+### Pull update
+
+```bash
+tildlin pull
+```
 
 `pull` fetches all remotes and then performs a fast-forward-only pull. New files are not automatically applied to `$HOME`.
 
@@ -234,7 +274,15 @@ tildlin pull
 tildlin apply .config/new-app
 ```
 
-### Push
+### Push changes to remote with auto add and commit
+
+```bash
+tildlin push
+```
+
+```bash
+tildlin push <commit message>
+```
 
 `push` command will automatically add, commit and push changes.
 Accept commit message as optional argument. It not used, auto-commit with timestamp will be used.
@@ -250,7 +298,7 @@ tilding push
 tildlin push "updated nvim config"
 ```
 
-### Git
+### Git integration for convenience
 
 ```
 tildlin git <command> [args...]
@@ -280,17 +328,3 @@ tildlin git restore .bashrc
 - File paths are relative to the managed directory, not your current one.
 - Git options placed before the command (`-C`, `-c`, `--git-dir`, etc.) are not accepted.
 - This is a convenience command, not a sandbox. Some Git commands can read or write outside the managed directory.
-
-## Commands
-
-| name | description |
-| --- |--- | ---|
-| `adopt` | Move HOME objects into managed storage and replace them with symlinks |
-| `restore` | Restore managed objects to their original HOME locations |
-| `apply` | Create HOME symlinks for managed objects |
-| `remove`, `rm` | Remove matching managed symlinks without deleting their targets |
-| `clone` | Clone a repository into managed storage |
-| `pull` | Fetch remotes and pull fast-forward changes |
-| `push` | Push committed repository changes |
-| `git` | Use all git functionality directly inside managed storage |
-| `help` |  Display general or command-specific usage |
