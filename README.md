@@ -236,13 +236,50 @@ tildlin apply .config/new-app
 
 ### Push
 
-Currently, push uploads already committed changes. It does not run git add or git commit.
+`push` command will automatically add, commit and push changes.
+Accept commit message as optional argument. It not used, auto-commit with timestamp will be used.
+
+
+#### Examples
 
 ```bash
 tilding push
 ```
 
-Also no arguments accepted.
+```bash
+tildlin push "updated nvim config"
+```
+
+### Git
+
+```
+tildlin git <command> [args...]
+```
+
+Runs a Git command in the managed directory directory from wherever you are, so you don't need to `cd` into it. It's meant for users who know Git and need more control than `pull` and `push` offer.
+
+```bash
+# See what has changed
+tildlin git status
+tildlin git diff
+
+# Commit only one file, then publish it
+tildlin git add .bashrc
+tildlin git commit -m "Update bash aliases"
+tildlin git push
+
+# Browse history
+tildlin git log --oneline -n 10
+
+# Discard uncommitted, unstaged changes to a file
+tildlin git restore .bashrc
+```
+
+**Notes**
+
+- File paths are relative to the managed directory, not your current one.
+- Git options placed before the command (`-C`, `-c`, `--git-dir`, etc.) are not accepted.
+- This is a convenience command, not a sandbox. Some Git commands can read or write outside the managed directory.
 
 ## Commands
 
@@ -255,4 +292,5 @@ Also no arguments accepted.
 | `clone` | Clone a repository into managed storage |
 | `pull` | Fetch remotes and pull fast-forward changes |
 | `push` | Push committed repository changes |
+| `git` | Use all git functionality directly inside managed storage |
 | `help` |  Display general or command-specific usage |

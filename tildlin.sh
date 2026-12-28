@@ -976,7 +976,22 @@ dotpush(){
     fi
 }
 
-# TODO: automated `git add` and `git commit` before push or separete `commit`functionh
+# General convenience command to use git directly inside "$dots_dir" without changing into it
+# uses simply uses git inside and all arguments passes into it
+dotgit(){
+    # The first argument must be a git command, not a global option (-C, -c, --git-dir...)
+    if [[ $# -eq 0 || $1 == -* ]]; then
+        usage dotgit >&2
+        return 2
+    fi
+
+    (
+        # Drop inherited GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, etc.
+        unset "$(git rev-parse --local-env-vars)"
+
+        git -C "$dots_dir" --git-dir="$dots_dir/.git" --work-tree="$dots_dir" "$@"
+    )
+}
 
 # usage and help messages
 # Print general or command-specific usage
@@ -1063,8 +1078,6 @@ Usage: tildlin clone <git-repo-url>
 
 Clone a Git repository into the managed dotfiles directory.
 
-The destination must not already contain unrelated files.
-
 Examples:
   tildlin clone https://example.com/user/dotfiles.git
   tildlin clone git@example.com:user/dotfiles.git
@@ -1082,13 +1095,39 @@ EOF
             ;;
         push)
             cat <<'EOF'
-Usage: tildlin push
+Usage:
+  tildlin push
+  tildlin push <commit message>
 
-Push committed changes from the managed dotfiles repository to
+
+Add, commit and push changes from the managed dotfiles repository to
 its configured Git remote.
 
-This command does not stage or commit changes and accepts no
-additional arguments.
+This command stage and commit changes and accepts commit message optionaly,
+if not provided, auto-commit message with timestamp will be used.
+EOF
+            ;;
+        dotgit)
+            cat <<'EOF'
+Usage: tildlin git <command> [args...]
+
+Run any Git command inside the managed dotfiles directory, without
+having to change into it.
+
+The command and its arguments are passed to Git unchanged. Relative
+paths are resolved from the dotfiles directory, not from your current
+directory.
+
+Git options placed before the command (such as -C, -c or --git-dir)
+are not accepted.
+
+Examples:
+  tildlin git status
+  tildlin git log --oneline -n 10
+  tildlin git diff
+  tildlin git add .bashrc
+  tildlin git commit -m "Update bash aliases"
+  tildlin git restore .bashrc
 EOF
             ;;
         "")
@@ -1109,6 +1148,7 @@ Commands:
   clone       Clone a dotfiles Git repository into managed storage
   pull        Update the managed Git repository
   push        Push committed changes to the Git remote
+  git         Use all git functionality directly inside managed storage
   help        Show general or command-specific help
 
 Managed directory:
@@ -1176,6 +1216,10 @@ case "$1" in
     push)
         shift
         dotpush "$@" || exit $?
+        ;;
+    git)
+        shift
+        dotgit "$@" || exit $?
         ;;
     help|-h|--help)
         shift
