@@ -9,6 +9,9 @@
 # Restore those symlinks back to files
 # Place symlinks of the files to their corresponding locations
 # Safely remove only its own links
+# Easy git clone, pull and push with optionated functionality
+# General Git integration for better flexibility and convenience,
+# defaults to dots_dir to hav all git commands run there without 'cd' firs
 
 set -e
 
@@ -139,10 +142,6 @@ adopt(){
             continue
         fi
 
-        ### Verbose validation of the file
-        # echo "Source path: $full_path"
-        # echo "Destination path: $dest_path"
-
         # Create destination directory
         if mkdir -p "$(dirname "$dest_path")" ; then
             if mv -- "$full_path" "$dest_path" ; then
@@ -246,12 +245,6 @@ restore(){
             (( error_counter += 1 ))
             continue
         fi
-
-        ### verbose validation of the files
-        # echo "Link: $arg"
-        # echo "Link target: $link_path"
-        # echo "Expected target: $expected_target"
-        # echo "Destination: $full_path"
 
         # replace symlink with actual file
         # delete symlink
@@ -457,11 +450,6 @@ apply(){
         backed_up=false
         dots_path="$dots_dir/$arg"
         in_home="$HOME/$arg"
-
-        ### Verbose file validation
-        # echo "arg: $arg"
-        # echo "Dotfiles location: $dots_path"
-        # echo "In HOME location: $in_home"
 
         # Skip unacceptable input files
         # check if file exist inside DOTFIES, dangling symlinks are acceptable
@@ -684,9 +672,6 @@ dotrm(){
         if [[ -L "$full_path" ]]; then
             link_list=("$full_path")
 
-            # # verbose validation
-            # echo "Found link: $link_list"
-
         # If $arg is a directory, $link_list will contain an array with all links
         elif [[ -d "$full_path" ]]; then
             # Create temp file for find output to handle errors
@@ -744,12 +729,6 @@ dotrm(){
                 continue
             fi
 
-            # # Verbose validation
-            # echo "full path $full_path"
-            # echo "dots dir: $dots_dir"
-            # for i in "${link_list[@]}"; do
-            #     echo "Found of links: $i"
-            # done
             # Check if there any link stored
             if (( "${#link_list[@]}" == 0 )); then
                 error "'$arg' doesn't contain links to dotfiles"
@@ -769,11 +748,6 @@ dotrm(){
             relative_path=${link#"$HOME/"}
             expected_target="$dots_dir"/"$relative_path"
             link_path=$(readlink "$link")
-
-            # # Verbose validation
-            # echo "Link: $link"
-            # echo "Link path: $link_path"
-            # echo "Expected target: $expected_target"
 
             # check if link leads to its dotfiles object
             if [[ "$link_path" != "$expected_target" ]]; then
